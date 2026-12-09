@@ -260,3 +260,5 @@ docs/              Static GitHub Pages version (browser-only, same features, PWA
 ## License
 
 MIT © Qunbar Ayyaz — see [LICENSE](LICENSE).
+
+Deployed on Vercel from this repository (root directory: docs/).
