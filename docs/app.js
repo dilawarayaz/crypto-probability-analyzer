@@ -1036,6 +1036,43 @@ const validSym=s=>/^[A-Z0-9]{1,20}$/.test(s||'');
 const money=n=>n==null?'—':'$'+Number(n).toLocaleString(undefined,{maximumFractionDigits:0});
 const money2=n=>n==null?'—':'$'+Number(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// ---- Plain-language helpers (display only — no calculation logic) ----
+function leanInfo(pct){
+  if(pct>=60)return{text:'Indicators lean bullish',cls:'pos'};
+  if(pct>=55)return{text:'Slightly bullish',cls:'pos'};
+  if(pct>=45)return{text:'Mixed — no strong signal',cls:''};
+  if(pct>=40)return{text:'Slightly bearish',cls:'neg'};
+  return{text:'Indicators lean bearish',cls:'neg'};
+}
+function summaryBox(items){
+  return `<div class="summary"><h3>Simple summary</h3><ul>${items.map(i=>`<li>${i}</li>`).join('')}</ul></div>`;
+}
+function keyLevelsItems(d){
+  const items=[];const up=(d.ladderUp||[])[0],dn=(d.ladderDown||[])[0];
+  if(up)items.push(`Nearest key level above: <b>${fmt(up.price)}</b> — estimated ${up.chance}% chance price reaches it.`);
+  if(dn)items.push(`Nearest key level below: <b>${fmt(dn.price)}</b> — estimated ${dn.chance}% chance price reaches it.`);
+  return items;
+}
+function fundingHint(f){
+  if(f==null)return '';
+  if(f>0)return 'Funding is positive: traders betting on price going up (longs) pay traders betting on down (shorts). A positive funding rate often means longs are crowded.';
+  if(f<0)return 'Funding is negative: traders betting on price going down (shorts) pay traders betting on up (longs). A negative funding rate often means shorts are crowded.';
+  return 'Funding is 0%: right now neither longs nor shorts are paying the other side.';
+}
+function liqRiskHtml(r){
+  const dir=(($('#liq-direction')||{}).value)||'long';
+  const mode=(($('#liq-mode')||{}).value)||'isolated';
+  const row=(r.rows||[]).find(x=>x.direction===dir&&x.mode===mode)||(r.rows||[])[0];
+  if(!row)return '';
+  const mv=Number(row.moveToLiquidationPct);
+  let risk='a big move can still liquidate it, and losses grow fast at this leverage';
+  if(mv<1)risk='extremely risky — even a tiny, normal price wiggle can wipe out this position';
+  else if(mv<3)risk='very risky — ordinary market noise can reach it fast';
+  else if(mv<10)risk='risky — one strong move against you ends the position';
+  return `<p class="risk-note"><b>What this means:</b> at ${r.leverage}× leverage (${mode} margin, ${dir}), a move of only <b>${mv}%</b> ${dir==='long'?'down':'up'} against you liquidates this position — ${risk}. You would lose about <b>${money2(row.lossAtLiquidationUsdt)}</b>, leaving <b>${money2(row.remainingWalletUsdt)}</b> of your ${money(r.walletUsdt)} wallet.</p>`;
+}
+
 /* Static GitHub Pages version: all data fetched in-browser, analysis runs locally. */
 
 // Tabs
@@ -1057,11 +1094,17 @@ async function runAnalyze(sym){
     $('#result').innerHTML=`
     <h2>${esc(d.symbol)}/USDT — ${fmt(d.price)} <span class="badge">${esc(d.source)}</span></h2>
     <div class="bar"><div class="bull" style="width:${d.bullish}%">Bullish ${d.bullish}%</div><div class="bear" style="width:${d.bearish}%">Bearish ${d.bearish}%</div></div>
+    <p class="verdict ${leanInfo(d.bullish).cls}">${leanInfo(d.bullish).text}</p>
+    <p class="hint">This percentage is a score combined from ${d.signals.length} technical indicators — an estimate, not a guarantee. Markets can always move the other way.</p>
+    ${summaryBox([`<b class="${leanInfo(d.bullish).cls}">${leanInfo(d.bullish).text}</b> — overall, the indicators score ${d.bullish}% bullish vs ${d.bearish}% bearish.`,...keyLevelsItems(d),'This score is not a prediction, and a high score can still lose. Only risk money you can afford to lose.'])}
     <p>24h change: <b class="${m.change24h>=0?'pos':'neg'}">${m.change24h==null?'—':m.change24h.toFixed(2)+'%'}</b> ·
     USDT volume (money): <b>${money(m.usdtVolume)}</b> · Coin volume: <b>${m.coinVolume==null?'—':Number(m.coinVolume).toLocaleString(undefined,{maximumFractionDigits:0})} ${esc(d.symbol)}</b> ·
     Funding: <b>${d.funding==null?'—':(d.funding*100).toFixed(4)+'%'}</b></p>
+    ${d.funding==null?'':`<p class="hint">${fundingHint(d.funding)}</p>`}
     <p>RSI ${d.rsi.toFixed(1)} · ADX ${d.adx.toFixed(1)} · Stochastic ${d.stochK.toFixed(1)} · VWAP distance ${d.vwapDistPct.toFixed(2)}% ·
     Timeframes: ${Object.entries(d.timeframes).map(([t,v])=>`${t} ${v.bullish}% bullish`).join(' · ')}</p>
+    <p class="hint">RSI measures recent buying vs selling pressure — above 70 usually means overbought (price stretched up), below 30 means oversold (stretched down). ADX shows how strong the trend is, whichever way it points.</p>
+    <p class="hint">The ladders below estimate the chance that price reaches each level, based on recent volatility (ATR — the typical size of a price swing). Closer levels get a higher chance.</p>
     <div class="grid"><div><h3>Bullish ladder — chance of reaching</h3><table><tr><th>Price</th><th>Chance</th><th>Basis</th></tr>${ladder(d.ladderUp,'pos')}</table></div>
     <div><h3>Bearish ladder — chance of reaching</h3><table><tr><th>Price</th><th>Chance</th><th>Basis</th></tr>${ladder(d.ladderDown,'neg')}</table></div></div>
     <h3>Signals (${d.signals.length})</h3><table><tr><th>Signal</th><th>Lean</th><th>Detail</th></tr>
@@ -1148,7 +1191,9 @@ function renderDeep(d){
   $('#deep-result').innerHTML=`
   <h2>${esc(d.symbol)}/USDT — ${fmt(d.price)} <span class="badge">${esc(d.source||'live data')}</span></h2>
   <h3>Direction verdict: ${esc(d.verdict)}</h3>
+  ${summaryBox([`<b class="${leanInfo(e.bullishPct).cls}">${leanInfo(e.bullishPct).text}</b> — the evidence-based score is ${e.bullishPct}% bullish vs ${e.bearishPct}% bearish.`,...keyLevelsItems(d),`Invalidation level: <b>${fmt(d.invalidationLevel)}</b> — a closed 4h candle below it invalidates the bullish side of this read.`,'The combined view below adds a small experimental astrology lean (10%). That part is entertainment, not evidence — base any decision on the evidence score, and only risk money you can afford to lose.'])}
   ${bar('Evidence-based probability (technical + volume + funding + market context)',e.bullishPct)}
+  <p class="hint">In plain words: of all the technical, volume and funding evidence combined, ${e.bullishPct}% points up and ${e.bearishPct}% points down. It is an estimate, not a guarantee.</p>
   ${bar('Combined view — 90% evidence + 10% astrological lean (experimental)',d.combined.bullishPct)}
   <p class="sub">${esc(d.combined.formula)}</p>
   <p>Invalidation level: <b>${fmt(d.invalidationLevel)}</b> — ${esc(d.invalidationNote)}</p>
@@ -1156,6 +1201,7 @@ function renderDeep(d){
   <button type="button" id="deep-share">Share result</button>
   <div class="grid"><div><h3>Bullish ladder — chance of reaching</h3><table><tr><th>Price</th><th>Chance</th><th>Basis</th></tr>${ladder(d.ladderUp,'pos')}</table></div>
   <div><h3>Bearish ladder — chance of reaching</h3><table><tr><th>Price</th><th>Chance</th><th>Basis</th></tr>${ladder(d.ladderDown,'neg')}</table></div></div>
+  <p class="hint">Ladder chances are estimates based on recent volatility (ATR — the typical size of a price swing). They are not promises that price will reach a level.</p>
 
   ${volumeTargetsHtml(d)}
 
@@ -1175,6 +1221,7 @@ function renderDeep(d){
   <p>Trend regression 30d: <b>${m.regression30d?m.regression30d.slopePctPerDay+'%/day, R² '+m.regression30d.r2+', 7d trend-line '+fmt(m.regression30d.projected7d)+', 30d trend-line '+fmt(m.regression30d.projected30d):'—'}</b><br>
   Trend regression 90d: <b>${m.regression90d?m.regression90d.slopePctPerDay+'%/day, R² '+m.regression90d.r2:'—'}</b> <span class="sub">(extrapolation, not a forecast guarantee)</span></p>
   <p>Volatility: ATR(4h) <b>${fmt(m.volatility.atr4h)}</b> (${m.volatility.atrPctOfPrice}% of price) · Realized vol 30d annualized <b>${m.volatility.realizedVol30dAnnualizedPct}%</b> · Daily move std <b>${m.volatility.dailyMoveStdPct}%</b></p>
+  <p class="hint">ATR (Average True Range) is the typical size of one price swing — a bigger ATR means bigger, faster moves and more risk.</p>
   ${m.volumeProfile?`<p>Volume profile (90d): point of control <b>${fmt(m.volumeProfile.pointOfControl)}</b>, value area <b>${fmt(m.volumeProfile.valueAreaLow)} – ${fmt(m.volumeProfile.valueAreaHigh)}</b>, price vs POC ${m.volumeProfile.priceVsPocPct}%</p>`:''}
 
   <h3>Market, volume, whales, fundamentals</h3>
@@ -1192,7 +1239,7 @@ function renderDeep(d){
   <p>${d.news.links.map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)}</a>`).join(' · ')}</p>
 
   <div class="astro-box">
-  <h3>Astrological calculations — experimental / entertainment only</h3>
+  <h3>Astrological calculations — experimental, for entertainment only — not evidence</h3>
   <p><b>Astrology has no scientific evidence for predicting markets.</b> This lean is shown separately and capped at 10% of the combined view. It does not guarantee success.</p>
   ${bar('Astrological lean (separate, experimental)',a.leanBullishPct)}
   <p class="sub">${esc(a.score.method)} ${esc(a.accuracyNote)}</p>
@@ -1512,6 +1559,7 @@ function renderLiquidation(){
   Quantity: <b>${Number(r.quantity).toLocaleString(undefined,{maximumFractionDigits:6})} ${esc(sym)}</b> ·
   Entry: <b>${fmt(r.entryPrice)}</b> · Wallet: <b>${money(r.walletUsdt)}</b> · Maintenance rate: <b>${r.maintenanceRatePct}%</b> (editable — exchanges and tiers differ)</p>
   ${r.warnings.map(w=>`<p class="neg"><b>⚠️ ${esc(w)}</b></p>`).join('')}
+  ${liqRiskHtml(r)}
   <table><tr><th>Direction</th><th>Margin mode</th><th>Estimated liquidation price</th><th>Move to liquidation</th><th>Loss at liquidation</th><th>Remaining wallet</th></tr>
   ${r.rows.map(row).join('')}</table>
   <p class="sub">Formulas: isolated long liquidation ≈ ${esc(r.formulas.isolatedLong)}; isolated short ≈ ${esc(r.formulas.isolatedShort)}; cross: ${esc(r.formulas.cross)}. In isolated mode only the margin used backs the position; in cross mode the whole wallet backs it, so liquidation is further away but can lose much more.</p>

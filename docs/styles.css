@@ -1,18 +1,134 @@
-*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0 auto;max-width:1000px;padding:16px;line-height:1.45}
-.sub,footer{color:#666;font-size:.9em}nav{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
-button,input,select{padding:8px 12px;border:1px solid #bbb;border-radius:8px;background:#fff;font:inherit}
-button{cursor:pointer}nav button.active{background:#111;color:#fff}
-.bar{display:flex;height:26px;border-radius:8px;overflow:hidden;margin:10px 0;color:#fff;font-weight:600}
-.bar .bull{background:#1a9e54}.bar .bear{background:#d33;text-align:right}
-.bar div{display:flex;align-items:center;padding:0 10px;white-space:nowrap}
-table{width:100%;border-collapse:collapse;margin:10px 0}th,td{border-bottom:1px solid #e3e3e3;padding:6px;text-align:left;vertical-align:top}
-.card{border:1px solid #ddd;border-radius:10px;padding:12px;margin:10px 0}.pos{color:#1a9e54}.neg{color:#d33}
-.chip{display:inline-block;border:1px solid #bbb;border-radius:999px;padding:2px 10px;margin:2px;cursor:pointer;background:#fff}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}@media(max-width:700px){.grid{grid-template-columns:1fr}}
-.badge{font-size:.75em;border:1px solid #999;border-radius:4px;padding:0 4px}
-.score{font-weight:700}.score.hot{color:#d97706}table.revival td{white-space:normal}
+/* Crypto Probability Analyzer — professional dark theme.
+   Design tokens: deep slate background, card surfaces with subtle borders,
+   one sky accent, green = bullish / red = bearish everywhere. */
+:root{
+  --bg:#0b1220;
+  --bg-soft:#0e1628;
+  --card:#111c31;
+  --card-2:#0d1729;
+  --border:#213354;
+  --border-soft:#1a2a47;
+  --text:#e7eef8;
+  --muted:#9db0ca;
+  --faint:#647d9f;
+  --accent:#38bdf8;
+  --accent-ink:#052a40;
+  --bull:#22c55e;
+  --bear:#ef4444;
+  --amber:#f59e0b;
+  --radius:14px;
+  --shadow:0 10px 28px rgba(2,6,17,.45);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  margin:0 auto;max-width:1120px;padding:0 20px 40px;
+  background:var(--bg);color:var(--text);
+  font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased;
+}
+header{padding:28px 0 4px}
+h1{font-size:1.9rem;line-height:1.2;margin:0 0 8px;letter-spacing:-.02em}
+h2{font-size:1.35rem;margin:24px 0 10px;letter-spacing:-.01em}
+h3{font-size:1.08rem;margin:22px 0 8px}
+h4{font-size:1rem;margin:18px 0 6px}
+p{margin:8px 0}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.sub{color:var(--muted);font-size:.92rem}
 
-.astro-box{border:2px dashed #d97706;border-radius:10px;padding:12px;margin:16px 0;background:#fffbeb}
-input[list]{min-width:220px}@media(max-width:700px){table{display:block;overflow-x:auto;white-space:nowrap}table.revival{white-space:normal}}
+/* Sticky tab bar */
+nav{
+  position:sticky;top:0;z-index:50;
+  display:flex;gap:8px;flex-wrap:wrap;
+  margin:14px -20px 6px;padding:12px 20px;
+  background:rgba(11,18,32,.94);backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--border-soft);
+}
+nav button{
+  background:transparent;border:1px solid var(--border);color:var(--muted);
+  border-radius:999px;padding:8px 16px;font-weight:600;cursor:pointer;
+}
+nav button:hover{color:var(--text);border-color:var(--accent)}
+nav button.active{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 
-.calc-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;align-items:end;margin:12px 0}.calc-form label{display:flex;flex-direction:column;gap:4px;font-size:.92em}
+/* Forms & controls */
+form{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:14px 0}
+button,input,select{
+  font:inherit;color:var(--text);
+  background:var(--card);border:1px solid var(--border);border-radius:10px;
+  padding:9px 14px;
+}
+button{cursor:pointer;font-weight:600}
+button:hover{border-color:var(--accent)}
+input::placeholder{color:var(--faint)}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input[list]{min-width:220px}
+
+/* Bullish / bearish split bar */
+.bar{display:flex;height:36px;border-radius:10px;overflow:hidden;margin:12px 0;border:1px solid var(--border);font-weight:700}
+.bar div{display:flex;align-items:center;padding:0 12px;white-space:nowrap;overflow:hidden}
+.bar .bull{background:var(--bull);color:#04160b}
+.bar .bear{background:var(--bear);color:#fff;text-align:right;justify-content:flex-end}
+
+/* Plain-language helpers */
+.verdict{font-size:1.18rem;font-weight:700;margin:12px 0 2px}
+.hint{color:var(--muted);font-size:.9rem;margin:4px 0 10px;max-width:75ch}
+.summary{
+  background:var(--card);border:1px solid var(--border);border-left:4px solid var(--accent);
+  border-radius:var(--radius);padding:14px 18px 12px;margin:16px 0;box-shadow:var(--shadow);
+}
+.summary h3{margin:0 0 8px;font-size:.82rem;text-transform:uppercase;letter-spacing:.07em;color:var(--accent)}
+.summary ul{margin:0;padding-left:20px}
+.summary li{margin:5px 0}
+.risk-note{
+  background:rgba(245,158,11,.07);border:1px solid rgba(245,158,11,.45);
+  border-radius:var(--radius);padding:12px 16px;margin:12px 0;
+}
+
+/* Cards, tables, chips */
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:14px 16px;margin:12px 0;box-shadow:var(--shadow)}
+table{width:100%;border-collapse:collapse;margin:10px 0;background:var(--card-2);border:1px solid var(--border-soft);border-radius:10px;overflow:hidden}
+th,td{padding:9px 10px;text-align:left;vertical-align:top;border-bottom:1px solid var(--border-soft)}
+th{color:var(--muted);font-size:.78rem;text-transform:uppercase;letter-spacing:.05em;background:rgba(255,255,255,.02)}
+tr:last-child td{border-bottom:none}
+table.revival td{white-space:normal}
+.pos{color:var(--bull)}
+.neg{color:var(--bear)}
+.chip{
+  display:inline-block;border:1px solid var(--border);border-radius:999px;
+  padding:4px 12px;margin:2px;cursor:pointer;background:var(--card);
+  color:var(--text);font-size:.9rem;font-weight:500;
+}
+.chip:hover{border-color:var(--accent)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.badge{font-size:.72rem;border:1px solid var(--border);border-radius:6px;padding:1px 6px;color:var(--muted);vertical-align:middle;white-space:nowrap}
+.score{font-weight:700}
+.score.hot{color:var(--amber)}
+
+/* Astro stays visually separate: dashed amber = experimental */
+.astro-box{
+  border:1.5px dashed var(--amber);border-radius:var(--radius);
+  padding:16px 18px;margin:20px 0;background:rgba(245,158,11,.05);
+}
+.astro-box h3{margin-top:0;color:#fbbf24}
+
+/* Liquidation calculator form */
+.calc-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;align-items:end;margin:14px 0}
+.calc-form label{display:flex;flex-direction:column;gap:5px;font-size:.92rem;color:var(--muted)}
+
+footer{
+  color:var(--faint);font-size:.88rem;line-height:1.6;
+  border-top:1px solid var(--border-soft);margin-top:40px;padding-top:18px;
+}
+
+/* Mobile */
+@media(max-width:700px){
+  body{padding:0 14px 32px;font-size:15px}
+  nav{margin:12px -14px 4px;padding:10px 14px}
+  h1{font-size:1.55rem}
+  .grid{grid-template-columns:1fr}
+  .bar{font-size:.86rem;height:32px}
+  table{display:block;overflow-x:auto;white-space:nowrap}
+  table.revival{white-space:normal}
+}
