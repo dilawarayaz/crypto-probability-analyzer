@@ -1,0 +1,1556 @@
+'use strict';
+/* Crypto Probability Analyzer — static GitHub Pages version.
+   Runs entirely in the browser: live public data fetched with fetch(), no API
+   keys, no server. Indicator/analysis logic ported from lib/indicators.js and
+   lib/analysis.js in this repo. Analysis only, not financial advice. */
+
+// ---- Indicators (ported from lib/indicators.js) ----
+const avg=a=>a.reduce((s,x)=>s+x,0)/(a.length||1);
+function emaSeries(v,p){const k=2/(p+1);let e=v[0];return v.map(x=>e=x*k+e*(1-k));}
+const last=a=>a[a.length-1];
+function rsi(c,p=14){if(c.length<p+1)return 50;let g=0,l=0;for(let i=c.length-p;i<c.length;i++){const d=c[i]-c[i-1];if(d>0)g+=d;else l-=d;}if(l===0)return 100;const rs=(g/p)/(l/p);return 100-100/(1+rs);}
+function atr(candles,p=14){const trs=[];for(let i=1;i<candles.length;i++){const c=candles[i],pc=candles[i-1].c;trs.push(Math.max(c.h-c.l,Math.abs(c.h-pc),Math.abs(c.l-pc)));}return avg(trs.slice(-p));}
+function macd(c){const f=emaSeries(c,12),s=emaSeries(c,26);const line=f.map((x,i)=>x-s[i]);const sig=emaSeries(line,9);return{macd:last(line),signal:last(sig),hist:last(line)-last(sig)};}
+function bollinger(c,p=20){const s=c.slice(-p),m=avg(s);const sd=Math.sqrt(avg(s.map(x=>(x-m)**2)));return{mid:m,upper:m+2*sd,lower:m-2*sd,pctB:sd?(last(c)-(m-2*sd))/(4*sd):0.5};}
+function stochastic(candles,p=14){const s=candles.slice(-p);const hh=Math.max(...s.map(x=>x.h)),ll=Math.min(...s.map(x=>x.l));const k=hh===ll?50:100*(last(candles).c-ll)/(hh-ll);const ks=[];for(let i=Math.max(0,candles.length-5);i<candles.length;i++){const w=candles.slice(Math.max(0,i-p+1),i+1);const h=Math.max(...w.map(x=>x.h)),l=Math.min(...w.map(x=>x.l));ks.push(h===l?50:100*(candles[i].c-l)/(h-l));}return{k,d:avg(ks.slice(-3))};}
+function adx(candles,p=14){let tr=0,pdm=0,mdm=0;const s=candles.slice(-p-1);for(let i=1;i<s.length;i++){const up=s[i].h-s[i-1].h,dn=s[i-1].l-s[i].l;pdm+=up>dn&&up>0?up:0;mdm+=dn>up&&dn>0?dn:0;tr+=Math.max(s[i].h-s[i].l,Math.abs(s[i].h-s[i-1].c),Math.abs(s[i].l-s[i-1].c));}const pdi=tr?100*pdm/tr:0,mdi=tr?100*mdm/tr:0;const dx=(pdi+mdi)?100*Math.abs(pdi-mdi)/(pdi+mdi):0;return{adx:dx,plusDI:pdi,minusDI:mdi};}
+function vwap(candles){let pv=0,v=0;for(const c of candles.slice(-50)){const tp=(c.h+c.l+c.c)/3;pv+=tp*(c.quoteVolume||c.volume*c.c);v+=(c.quoteVolume||c.volume*c.c);}return v?pv/v:last(candles).c;}
+function obv(candles){let o=0;const series=[0];for(let i=1;i<candles.length;i++){o+=candles[i].c>candles[i-1].c?candles[i].volume:candles[i].c<candles[i-1].c?-candles[i].volume:0;series.push(o);}return{value:o,ema:last(emaSeries(series,20))};}
+function ichimoku(candles){const mid=(n)=>{const s=candles.slice(-n);return (Math.max(...s.map(x=>x.h))+Math.min(...s.map(x=>x.l)))/2;};return{tenkan:mid(9),kijun:mid(26)};}
+function divergence(candles){const c=candles.map(x=>x.c);const rNow=rsi(c),rPrev=rsi(c.slice(0,-10));const pNow=last(c),pPrev=c[c.length-11]||pNow;if(pNow<pPrev&&rNow>rPrev+3)return'bullish';if(pNow>pPrev&&rNow<rPrev-3)return'bearish';return'none';}
+function candlePattern(candles){const c=last(candles),p=candles[candles.length-2];if(!p)return'none';const body=Math.abs(c.c-c.o),range=c.h-c.l||1e-12;const upper=c.h-Math.max(c.c,c.o),lower=Math.min(c.c,c.o)-c.l;if(body/range<0.1)return'doji';if(c.c>c.o&&p.c<p.o&&c.c>=p.o&&c.o<=p.c)return'bullish engulfing';if(c.c<c.o&&p.c>p.o&&c.c<=p.o&&c.o>=p.c)return'bearish engulfing';if(lower>2*body&&upper<body)return'hammer';if(upper>2*body&&lower<body)return'shooting star';return'none';}
+// Strong S/R: swing highs/lows clustered within 0.5 ATR, touches >= 2
+function strongLevels(candles){const a=atr(candles)||last(candles).c*0.01;const pts=[];for(let i=2;i<candles.length-2;i++){const c=candles[i];if(c.h>=candles[i-1].h&&c.h>=candles[i+1].h&&c.h>=candles[i-2].h&&c.h>=candles[i+2].h)pts.push({price:c.h,type:'resistance'});if(c.l<=candles[i-1].l&&c.l<=candles[i+1].l&&c.l<=candles[i-2].l&&c.l<=candles[i+2].l)pts.push({price:c.l,type:'support'});}const clusters=[];for(const pt of pts){const cl=clusters.find(x=>x.type===pt.type&&Math.abs(x.price-pt.price)<=0.5*a);if(cl){cl.touches++;cl.price=(cl.price*(cl.touches-1)+pt.price)/cl.touches;}else clusters.push({price:pt.price,type:pt.type,touches:1});}return clusters.filter(x=>x.touches>=2).sort((x,y)=>x.price-y.price);}
+const I={avg,emaSeries,last,rsi,atr,macd,bollinger,stochastic,adx,vwap,obv,ichimoku,divergence,candlePattern,strongLevels};
+
+// ---- Analysis (ported from lib/analysis.js) ----
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+function analyzeCandles(candles,opts={}){
+  const closes=candles.map(c=>c.c),price=I.last(closes),a=I.atr(candles)||price*0.01;
+  const ema7=I.last(I.emaSeries(closes,7)),ema25=I.last(I.emaSeries(closes,25)),ema99=I.last(I.emaSeries(closes,99));
+  const r=I.rsi(closes),m=I.macd(closes),bb=I.bollinger(closes),st=I.stochastic(candles),ad=I.adx(candles);
+  const vw=I.vwap(candles),ob=I.obv(candles),ich=I.ichimoku(candles),div=I.divergence(candles),pat=I.candlePattern(candles);
+  const vols=candles.map(c=>c.quoteVolume||c.volume*c.c);
+  const volNow=I.avg(vols.slice(-5)),volPrev=I.avg(vols.slice(-25,-5))||volNow;
+  const volTrend=volPrev?(volNow/volPrev-1)*100:0;
+  const mom=closes.length>10?(price/closes[closes.length-11]-1)*100:0;
+  const levels=I.strongLevels(candles);
+  const sup=[...levels].filter(l=>l.price<price).pop(),res=levels.find(l=>l.price>price);
+  const funding=opts.funding??null;
+  const S=[];const add=(name,vote,weight,detail)=>S.push({name,vote:clamp(vote,-1,1),weight,detail});
+  add('EMA trend',(price>ema7?0.4:price<ema7?-0.4:0)+(ema7>ema25?0.3:-0.3)+(price>ema99?0.3:-0.3),3,`Price vs EMA7/25/99: ${ema7.toPrecision(5)} / ${ema25.toPrecision(5)} / ${ema99.toPrecision(5)}`);
+  add('RSI',r>70?-0.6:r>55?0.5:r<30?0.6:r<45?-0.5:0.1,2,`RSI ${r.toFixed(1)}${r>70?' (overbought)':r<30?' (oversold)':''}`);
+  add('MACD',m.hist>0?0.7:-0.7,2,`MACD histogram ${m.hist>0?'positive':'negative'}`);
+  add('Momentum',clamp(mom/10,-1,1),1.5,`10-candle momentum ${mom.toFixed(2)}%`);
+  add('Volume trend',clamp(volTrend/100,-1,1)*(mom>=0?1:-1),1.5,`Recent volume ${volTrend>=0?'+':''}${volTrend.toFixed(0)}% vs earlier average`);
+  add('Bollinger Bands',bb.pctB>1?-0.6:bb.pctB<0?0.6:clamp((bb.pctB-0.5)*1.2,-0.6,0.6),1,`%B ${bb.pctB.toFixed(2)}`);
+  if(funding!==null)add('Funding rate',funding>0.001?-0.8:funding>0.0003?-0.4:funding<-0.0003?0.5:0.1,1.5,`Funding ${(funding*100).toFixed(4)}%${funding>0.0003?' — longs crowded, paying shorts':''}`);
+  add('ADX trend strength',(ad.plusDI>ad.minusDI?1:-1)*clamp(ad.adx/40,0.1,1),2,`ADX ${ad.adx.toFixed(1)}, +DI ${ad.plusDI.toFixed(1)} / -DI ${ad.minusDI.toFixed(1)}`);
+  add('Stochastic',st.k>80?-0.6:st.k<20?0.6:st.k>st.d?0.4:-0.4,1,`Stochastic %K ${st.k.toFixed(1)}, %D ${st.d.toFixed(1)}`);
+  add('VWAP position',price>vw?0.6:-0.6,1.5,`Price ${(((price-vw)/vw)*100).toFixed(2)}% vs VWAP`);
+  add('OBV money flow',ob.value>ob.ema?0.6:-0.6,1.5,ob.value>ob.ema?'OBV above its average — buying pressure':'OBV below its average — selling pressure');
+  add('Ichimoku',ich.tenkan>ich.kijun?0.6:-0.6,1.5,`Tenkan ${ich.tenkan>ich.kijun?'above':'below'} Kijun`);
+  add('RSI divergence',div==='bullish'?0.8:div==='bearish'?-0.8:0,1.5,div==='none'?'No RSI divergence':`${div} RSI divergence`);
+  const patVote=/bullish|hammer/.test(pat)?0.7:/bearish|shooting/.test(pat)?-0.7:0;
+  add('Candlestick pattern',patVote,1,`Latest pattern: ${pat}`);
+  let srVote=0,srDetail='No strong level nearby';
+  if(sup&&res){const dS=(price-sup.price)/a,dR=(res.price-price)/a;srVote=clamp((dS-dR)/4,-0.6,0.6);srDetail=`Support ${sup.price.toPrecision(5)} (${sup.touches} touches, ${dS.toFixed(2)} ATR away), resistance ${res.price.toPrecision(5)} (${res.touches} touches, ${dR.toFixed(2)} ATR away)`;}
+  else if(sup){srDetail=`Nearest strong support ${sup.price.toPrecision(5)} (${sup.touches} touches)`;srVote=0.2;}
+  else if(res){srDetail=`Nearest strong resistance ${res.price.toPrecision(5)} (${res.touches} touches)`;srVote=-0.2;}
+  add('Support/resistance proximity',srVote,1.5,srDetail);
+  const wsum=S.reduce((s,x)=>s+x.weight,0),score=S.reduce((s,x)=>s+x.vote*x.weight,0)/wsum;
+  const bullish=Math.round(clamp(50+score*45,5,95));
+  // Probability ladder: strong levels first, filled with ATR steps; chance decays with distance, tilted by score
+  function ladder(dir){const out=[];const lv=levels.filter(l=>(dir>0?l.price>price:l.price<price)&&Math.abs(l.price-price)<=6*a).sort((x,y)=>dir>0?x.price-y.price:y.price-x.price);
+    for(const l of lv.slice(0,4))out.push({price:l.price,touches:l.touches});
+    let step=1;while(out.length<4){const p=price+dir*a*step*1.5;if(!out.some(o=>Math.abs(o.price-p)<0.4*a))out.push({price:p,touches:0});step++;}
+    out.sort((x,y)=>dir>0?x.price-y.price:y.price-x.price);
+    return out.slice(0,4).map(o=>{const dist=Math.abs(o.price-price)/a;const base=88*Math.exp(-0.45*dist);const tilt=1+dir*score*0.35;return{price:o.price,touches:o.touches,chance:Math.round(clamp(base*tilt,3,95))};});}
+  return{price,bullish,bearish:100-bullish,score,atr:a,rsi:r,adx:ad.adx,stochK:st.k,vwapDistPct:((price-vw)/vw)*100,
+    ema7,ema25,ema99,funding,volTrendPct:volTrend,signals:S,levels,
+    nearestSupport:sup||null,nearestResistance:res||null,ladderUp:ladder(1),ladderDown:ladder(-1)};
+}
+// Level Watch state for one coin on closed 4h candles
+function levelState(candles){
+  const closed=candles.slice(0,-1); // drop still-forming candle
+  if(closed.length<30)return null;
+  const price=I.last(closed).c,a=I.atr(closed)||price*0.01,levels=I.strongLevels(closed);
+  const vols=closed.map(c=>c.quoteVolume||c.volume*c.c);
+  const avgVol=I.avg(vols.slice(-21,-1))||1,lastVol=I.last(vols),volMult=lastVol/avgVol;
+  const prev=I.last(closed.slice(0,-1)).c;
+  const states=[];
+  for(const l of levels){
+    const dist=(price-l.price)/a; // + above level, - below
+    const wasAbove=prev>=l.price,isAbove=price>=l.price;
+    if(l.type==='resistance'&&!wasAbove&&dist>=0.25)states.push({kind:'resistance_break',level:l,distanceAtr:dist,volMult,volumeConfirmed:volMult>=1.5});
+    else if(l.type==='support'&&wasAbove&&dist<=-0.25)states.push({kind:'support_break',level:l,distanceAtr:dist,volMult,volumeConfirmed:volMult>=1.5});
+    else if(Math.abs(dist)<=0.8&&((l.type==='support'&&isAbove)||(l.type==='resistance'&&!isAbove)))
+      states.push({kind:l.type==='support'?'near_support':'near_resistance',level:l,distanceAtr:dist,volMult,volumeConfirmed:volMult>=1.5});
+    else if(Math.abs(dist)<=0.8&&((l.type==='resistance'&&isAbove)||(l.type==='support'&&!isAbove)))
+      states.push({kind:l.type==='resistance'?'resistance_retest':'support_retest',level:l,distanceAtr:dist,volMult,volumeConfirmed:volMult>=1.5});
+  }
+  // keep the closest state per kind
+  const byKind={};for(const s of states){if(!byKind[s.kind]||Math.abs(s.distanceAtr)<Math.abs(byKind[s.kind].distanceAtr))byKind[s.kind]=s;}
+  return{price,atr:a,states:Object.values(byKind)};
+}
+
+
+// ---- Data layer (browser fetch, no API keys) ----
+// Perpetuals + funding: Gate.io public USDT perpetual API (Access-Control-Allow-Origin: *,
+// verified with a github.io Origin). Mirrors the Binance perp universe; Binance futures
+// API is geo-blocked in some regions (HTTP 451) and sends no CORS header there.
+// Spot: Binance public data API (data-api.binance.vision, CORS *), Gate.io spot fallback.
+const GATE='https://api.gateio.ws/api/v4';
+const DENYLIST=new Set(['NVDA','NVDAB','TSLA','TSLAB','SPY','QQQ','COIN','MSTR','MSTRB','SOXL','SKHYNIX','OPENAI','WDC','AAPL','MSFT','AMZN','GOOGL','GOOG','META','AMD','INTC','NFLX','BABA','XAU','XAG','WTI','BRENT','USOIL','UKOIL','NATGAS','SPX','NDX','DJI','VIX','EUR','GBP','JPY','SOXS','CL','BZ','MU','EWY','SPCX','SKHY','SNDK','DRAM','ITA','MRVL','HOOD','TQQQ','TQQQX','SQQQ','PLTR','AVGO','ORCL','SMCI','SAMSUNG','GOOGLB','TSM','NAS100']);
+const STABLES=new Set(['USDC','FDUSD','DAI','TUSD','USDP','PYUSD','USDD','FRAX','LUSD','GUSD','BUSD','USD1','USDE']);
+const isDenied=sym=>DENYLIST.has(sym)||STABLES.has(sym)||/(3L|3S|5L|5S)$/.test(sym);
+async function getJSON(url){const r=await fetch(url);if(!r.ok)throw new Error(r.status+' '+url);return r.json();}
+const _cache=new Map();
+async function cached(key,ttl,fn){const hit=_cache.get(key);if(hit&&Date.now()-hit.t<ttl)return hit.v;const v=await fn();_cache.set(key,{t:Date.now(),v});return v;}
+async function perpTickers(){return cached('perp',60000,async()=>{
+  const rows=await getJSON(`${GATE}/futures/usdt/tickers`);const out={};
+  for(const r of rows){const sym=r.contract.replace(/_USDT$/,'');if(isDenied(sym))continue;
+    out[sym]={symbol:sym,price:+r.last,change24h:+r.change_percentage,usdtVolume:+r.volume_24h_quote,coinVolume:+r.volume_24h_base,funding:+r.funding_rate,perp:true};}
+  return out;});}
+async function spotTickers(){return cached('spot',60000,async()=>{
+  try{const rows=await getJSON('https://data-api.binance.vision/api/v3/ticker/24hr');const out={};
+    for(const r of rows){if(!r.symbol.endsWith('USDT'))continue;const sym=r.symbol.slice(0,-4);if(isDenied(sym))continue;
+      out[sym]={symbol:sym,price:+r.lastPrice,change24h:+r.priceChangePercent,usdtVolume:+r.quoteVolume,coinVolume:+r.volume,spot:true,spotSource:'Binance'};}
+    if(Object.keys(out).length>50)return out;throw new Error('empty');
+  }catch(e){const rows=await getJSON(`${GATE}/spot/tickers`);const out={};
+    for(const r of rows){if(!r.currency_pair.endsWith('_USDT'))continue;const sym=r.currency_pair.slice(0,-5);if(isDenied(sym))continue;
+      out[sym]={symbol:sym,price:+r.last,change24h:+r.change_percentage,usdtVolume:+r.quote_volume,coinVolume:+r.base_volume,spot:true,spotSource:'Gate.io (Binance unreachable from this region)'};}
+    return out;}});}
+async function allCoins(){const [perp,spot]=await Promise.all([perpTickers(),spotTickers()]);const map={};
+  for(const s of Object.values(spot))map[s.symbol]={...s};
+  for(const p of Object.values(perp))map[p.symbol]={...(map[p.symbol]||{}),...p,spot:!!(map[p.symbol]&&map[p.symbol].spot),perp:true};
+  return Object.values(map).filter(c=>c.price>0).sort((a,b)=>(b.usdtVolume||0)-(a.usdtVolume||0));}
+async function coinsData(){return{coins:await allCoins(),note:'Binance spot USDT pairs via Binance public data API (Gate.io spot fallback where Binance is unreachable) plus USDT perpetuals mirrored via Gate.io, fetched live in your browser. Stock/index/commodity contracts filtered by denylist — a few can still slip through.'};}
+async function candles(symbol,interval,limit=200){
+  try{const rows=await getJSON(`${GATE}/futures/usdt/candlesticks?contract=${symbol}_USDT&interval=${interval}&limit=${limit}`);
+    if(Array.isArray(rows)&&rows.length>=30)return{source:'Gate.io USDT perpetual',candles:rows.map(r=>({t:r.t,o:+r.o,h:+r.h,l:+r.l,c:+r.c,volume:+r.v,quoteVolume:+r.sum}))};}
+  catch(e){/* fall through to spot */}
+  const rows=await getJSON(`${GATE}/spot/candlesticks?currency_pair=${symbol}_USDT&interval=${interval}&limit=${limit}`);
+  return{source:'Gate.io spot',candles:rows.map(r=>({t:+r[0],quoteVolume:+r[1],c:+r[2],h:+r[3],l:+r[4],o:+r[5],volume:+r[6]}))};
+}
+async function analyzeSymbol(symbol,tf='4h'){
+  const resolved=await resolveSymbol(symbol);symbol=resolved.symbol;
+  const coins=resolved.coins;const meta=coins.find(c=>c.symbol===symbol)||null;
+  const main=await candles(symbol,tf);
+  const result=analyzeCandles(main.candles,{funding:meta?meta.funding:null});
+  const timeframes={};
+  await Promise.all(['15m','1h','4h','1d'].map(async t=>{try{const d=t===tf?main:await candles(symbol,t,150);
+    const r=analyzeCandles(d.candles,{funding:meta?meta.funding:null});timeframes[t]={bullish:r.bullish,bearish:r.bearish,rsi:r.rsi};}catch(e){}}));
+  const tfVals=Object.values(timeframes).map(x=>x.bullish);
+  if(tfVals.length){const agree=tfVals.filter(v=>(v>=50)===(result.bullish>=50)).length;
+    result.signals.push({name:'Multi-timeframe agreement',vote:(agree/tfVals.length-0.5)*2*(result.bullish>=50?1:-1),weight:2,
+      detail:Object.entries(timeframes).map(([t,v])=>`${t} ${v.bullish}% bullish`).join(' · ')});}
+  return{symbol,timeframe:tf,source:main.source,meta,...result,timeframes,
+    disclaimer:'Indicator-based estimate only. Analysis only, demo trading only, not financial advice.'};
+}
+async function scanPool(n=36){const coins=await allCoins();const top=coins.slice(0,n);
+  const movers=[...coins].sort((a,b)=>Math.abs(b.change24h)-Math.abs(a.change24h)).slice(0,12);
+  const seen=new Set(),pool=[];for(const c of[...top,...movers])if(!seen.has(c.symbol)){seen.add(c.symbol);pool.push(c);}return pool;}
+async function mapLimit(items,limit,fn){const out=[];let i=0;await Promise.all(Array.from({length:limit},async()=>{while(i<items.length){const idx=i++;try{out[idx]=await fn(items[idx]);}catch(e){out[idx]=null;}}}));return out.filter(Boolean);}
+async function marketScan(){const pool=await scanPool(36);
+  const rows=await mapLimit(pool,6,async c=>{const d=await candles(c.symbol,'4h',150);
+    const r=analyzeCandles(d.candles,{funding:c.funding});
+    const reasons=r.signals.filter(s=>Math.abs(s.vote)>=0.5).slice(0,4).map(s=>s.detail);
+    return{symbol:c.symbol,price:c.price,change24h:c.change24h,usdtVolume:c.usdtVolume,coinVolume:c.coinVolume,
+      funding:c.funding,bullish:r.bullish,bearish:r.bearish,rsi:r.rsi,reasons};});
+  // Buying guard: a coin deep in the red over 24h is not a buying candidate,
+  // however strong its indicator score (avoids falling-knife entries).
+  const buying=rows.filter(r=>r.bullish>=58&&(r.change24h==null||r.change24h>=-15)).sort((a,b)=>b.bullish-a.bullish).slice(0,15);
+  // Selling pressure = bearish readings. Overbought RSI / crowded-long funding
+  // only count when the overall reading is at least mildly bearish — on their
+  // own they admitted the strongest bullish leaders into this list.
+  const selling=rows.filter(r=>r.bearish>=58||(r.bearish>=45&&(r.rsi>=72||(r.funding!==null&&r.funding>0.0005)))).sort((a,b)=>b.bearish-a.bearish).slice(0,15);
+  return{buying,selling,scanned:rows.length,note:'Live 4h scan of most-traded coins and biggest movers, computed in your browser. Estimates only, not financial advice.'};}
+const marketScanCached=()=>cached('scan',120000,marketScan);
+async function levelWatchRaw(){const pool=await scanPool(36);
+  // include watchlist coins in the scan pool
+  try{const watch=JSON.parse(localStorage.getItem('watchlist')||'[]');
+    const coins=await allCoins();
+    for(const s of watch)if(!pool.some(c=>c.symbol===s)){const c=coins.find(x=>x.symbol===s);if(c)pool.push(c);}}catch(e){}
+  const rows=await mapLimit(pool,6,async c=>{const d=await candles(c.symbol,'4h',200);
+    const st=levelState(d.candles);if(!st||!st.states.length)return null;
+    const r=analyzeCandles(d.candles,{funding:c.funding});
+    return{symbol:c.symbol,price:st.price,change24h:c.change24h,bullish:r.bullish,bearish:r.bearish,rsi:r.rsi,funding:c.funding,
+      states:st.states.map(s=>({kind:s.kind,levelPrice:s.level.price,levelType:s.level.type,touches:s.level.touches,
+        distanceAtr:+s.distanceAtr.toFixed(2),volumeMultiple:+s.volMult.toFixed(2),volumeConfirmed:s.volumeConfirmed}))};});
+  const groups={justBroke:[],retesting:[],nearLevel:[]};
+  for(const row of rows)for(const s of row.states){const item={...row,state:s};delete item.states;
+    if(s.kind.endsWith('_break'))groups.justBroke.push(item);
+    else if(s.kind.endsWith('_retest'))groups.retesting.push(item);
+    else groups.nearLevel.push(item);}
+  return{...groups,scanned:pool.length,
+    rules:'Strong level = tested at least twice. Break = closed 4h candle at least 0.25 ATR beyond the level. Volume confirmed = at least 1.5x the 20-candle average. Near = within 0.8 ATR.'};}
+const levelWatch=()=>cached('levels',120000,levelWatchRaw);
+
+// ---- Dead Coin Revival / Top Gainers (same logic as lib/revival.js) ----
+const _clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const _median=a=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[Math.floor(s.length/2)];};
+function revivalCandidates(coins,n=48){
+  const liquid=coins.filter(c=>c.price>0&&(c.usdtVolume||0)>=50000&&c.change24h!=null);
+  const byGain=[...liquid].sort((a,b)=>b.change24h-a.change24h);
+  const gainRank=new Map(byGain.map((c,i)=>[c.symbol,i+1]));
+  return{pool:byGain.filter(c=>c.change24h>=3).slice(0,n),gainRank};
+}
+function scoreRevival(coin,candles,gainRank){
+  if(!candles||candles.length<35)return null;
+  const qv=candles.map(c=>c.quoteVolume||c.volume*c.c);
+  const prior=qv.slice(-32,-2);
+  const priorAvgDailyVolume=avg(prior),priorMedianDailyVolume=_median(prior);
+  const base=Math.max(priorMedianDailyVolume,priorAvgDailyVolume*0.5,1);
+  const volumeMultiple=(coin.usdtVolume||0)/base;
+  const closes=candles.map(c=>c.c);
+  const flatBase=closes[closes.length-32]||closes[0];
+  const prior30dChangePct=flatBase?(closes[closes.length-3]/flatBase-1)*100:0;
+  const priorRange=candles.slice(-32,-2);
+  const priorHigh=Math.max(...priorRange.map(c=>c.h)),priorLow=Math.min(...priorRange.map(c=>c.l));
+  const priorRangePct=priorLow?(priorHigh/priorLow-1)*100:0;
+  const recentHigh=Math.max(...candles.map(c=>c.h));
+  const highBeforeToday=Math.max(...candles.slice(0,-1).map(c=>c.h));
+  const price=coin.price;
+  const distanceToRecentHighPct=recentHigh?(price/recentHigh-1)*100:0;
+  const isNewRecentHigh=price>=highBeforeToday*0.999;
+  const nearRecentHigh=distanceToRecentHighPct>=-5;
+  const wasQuiet=priorAvgDailyVolume<1000000;
+  const wasFlat=Math.abs(prior30dChangePct)<25&&priorRangePct<60;
+  const volScore=_clamp(Math.log2(Math.max(volumeMultiple,1))/4,0,1)*35;
+  const gainScore=_clamp((coin.change24h||0)/40,0,1)*25;
+  const quietScore=(wasQuiet?_clamp(1-Math.log10(Math.max(priorAvgDailyVolume,1000)/1000)/3,0.25,1):0.1)*15;
+  const flatScore=(wasFlat?_clamp(1-Math.abs(prior30dChangePct)/50,0.3,1):0.15)*10;
+  const highScore=(isNewRecentHigh?1:nearRecentHigh?0.75:_clamp(1+distanceToRecentHighPct/50,0,0.6))*15;
+  const revivalScore=Math.round(volScore+gainScore+quietScore+flatScore+highScore);
+  const reasons=[];
+  if(volumeMultiple>=2)reasons.push(`Volume ${volumeMultiple.toFixed(1)}x its prior ~30-day daily average`);
+  if(coin.change24h>=5)reasons.push(`Up ${coin.change24h.toFixed(1)}% in 24h (gainer rank #${gainRank||'—'})`);
+  if(wasQuiet)reasons.push(`Was quiet before: ~$${Math.round(priorAvgDailyVolume).toLocaleString()} average daily volume`);
+  if(wasFlat)reasons.push(`Was flat before: ${prior30dChangePct>=0?'+':''}${prior30dChangePct.toFixed(1)}% in the prior ~30 days`);
+  if(isNewRecentHigh)reasons.push(`At/above its recent high (${candles.length}-day candle history — not a verified all-time high)`);
+  else if(nearRecentHigh)reasons.push(`Near its recent high (${Math.abs(distanceToRecentHighPct).toFixed(1)}% below, ${candles.length}-day history)`);
+  return{symbol:coin.symbol,price,change24h:coin.change24h,gainRank:gainRank||null,
+    usdtVolume:coin.usdtVolume,coinVolume:coin.coinVolume,funding:coin.funding??null,perp:!!coin.perp,spot:!!coin.spot,
+    volumeMultiple:+volumeMultiple.toFixed(2),priorAvgDailyVolume:Math.round(priorAvgDailyVolume),
+    prior30dChangePct:+prior30dChangePct.toFixed(2),recentHigh,
+    distanceToRecentHighPct:+distanceToRecentHighPct.toFixed(2),isNewRecentHigh,nearRecentHigh,wasQuiet,wasFlat,
+    revivalScore,reasons,alertWorthy:revivalScore>=60||((coin.change24h||0)>=15&&volumeMultiple>=3)};
+}
+
+/* Early activity: dead/quiet coins waking up BEFORE the gainers page.
+   Same logic as lib/revival.js. Whale-size = volume proxy only, public APIs
+   do not identify wallets. */
+function earlyCandidates(coins,nowMs=Date.now()){
+  const liquid=coins.filter(c=>c.price>0&&(c.usdtVolume||0)>=20000&&c.change24h!=null);
+  const byGain=[...coins.filter(c=>c.price>0&&(c.usdtVolume||0)>=50000&&c.change24h!=null)]
+    .sort((a,b)=>b.change24h-a.change24h);
+  const gainRank=new Map(byGain.map((c,i)=>[c.symbol,i+1]));
+  const modest=liquid.filter(c=>c.change24h>=0.5&&c.change24h<=12&&(c.usdtVolume||0)>=50000)
+    .sort((a,b)=>b.change24h-a.change24h).slice(0,40);
+  const quietBand=liquid.filter(c=>(c.usdtVolume||0)<=5000000&&c.change24h>=-5&&c.change24h<=10)
+    .sort((a,b)=>(b.usdtVolume||0)-(a.usdtVolume||0)).slice(0,40);
+  const dead=liquid.filter(c=>(c.usdtVolume||0)<=1000000&&Math.abs(c.change24h)<5)
+    .sort((a,b)=>a.symbol.localeCompare(b.symbol));
+  const offset=dead.length?(Math.floor(nowMs/600000)*32)%dead.length:0; // rotate every 10-min check
+  const rotating=dead.slice(offset,offset+32);
+  const seen=new Set(),pool=[];
+  for(const c of[...modest,...quietBand,...rotating])
+    if(!seen.has(c.symbol)){seen.add(c.symbol);pool.push(c);}
+  return{pool,gainRank,deadListed:dead.length};
+}
+function scoreEarly(coin,candles,gainRank){
+  if(!candles||candles.length<40)return null;
+  const qv=candles.map(c=>c.quoteVolume||c.volume*c.c);
+  const closed=candles.slice(0,-1),cqv=qv.slice(0,-1);
+  const prior=cqv.slice(-84,-4);
+  if(prior.length<24)return null;
+  // Minimum credible baseline: below ~$100 per 15m candle the "multiple" is
+  // dust noise (a $96 candle on a $1 baseline printed as an 86,421x spike).
+  const base=Math.max(_median(prior),avg(prior)*0.5,100);
+  const lastClosed=cqv[cqv.length-1],forming=qv[qv.length-1];
+  const peakCandle=Math.max(lastClosed,forming);
+  const spike=peakCandle/base,spikeClosed=lastClosed/base,spikeForming=forming/base;
+  const recent3=cqv.slice(-3).reduce((s,x)=>s+x,0),prior3=cqv.slice(-6,-3).reduce((s,x)=>s+x,0);
+  const acceleration=prior3>0?recent3/prior3:0;
+  const priorDailyEst=base*96;
+  const maxCandle4=Math.max(...qv.slice(-4));
+  const whaleMultiple=maxCandle4/base;
+  const whaleSize=maxCandle4>=Math.max(25000,8*base)||maxCandle4>=250000;
+  const move1h=closed.length>4&&closed[closed.length-5].c?(closed[closed.length-1].c/closed[closed.length-5].c-1)*100:0;
+  const move15m=closed.length>1&&closed[closed.length-2].c?(closed[closed.length-1].c/closed[closed.length-2].c-1)*100:0;
+  const change24h=coin.change24h||0;
+  const stage=(change24h>=15||(gainRank&&gainRank<=15))?'Gainer (late)':change24h>=10?'Waking':'Early';
+  const spikeScore=_clamp(Math.log2(Math.max(spike,1))/5,0,1)*40;
+  const accelScore=_clamp((acceleration-1)/3,0,1)*15;
+  const quietScore=_clamp(1-Math.log10(Math.max(priorDailyEst,10000)/10000)/2.7,0,1)*15;
+  const priceScore=(change24h>=-2&&change24h<=8?1:change24h>8&&change24h<=15?0.55:change24h>15?0.2:0.35)*15;
+  const whaleScore=(whaleSize?1:_clamp(whaleMultiple/8,0,0.8))*15;
+  const earlyScore=Math.round(spikeScore+accelScore+quietScore+priceScore+whaleScore);
+  const reasons=[];
+  reasons.push(`15m volume ${spike.toFixed(1)}x its quiet 15m average (${forming>=lastClosed?'still-forming':'just-closed'} candle $${Math.round(peakCandle).toLocaleString()})`);
+  if(acceleration>=1.8)reasons.push(`Volume accelerating: last 3 closed 15m candles ${acceleration.toFixed(1)}x the 3 before`);
+  if(whaleSize)reasons.push(`Whale-size volume: $${Math.round(maxCandle4).toLocaleString()} in one 15m candle (${whaleMultiple.toFixed(1)}x its quiet average) — volume proxy only, not verified whale-wallet tracking`);
+  reasons.push(`Was quiet: ~$${Math.round(priorDailyEst).toLocaleString()}/day baseline volume; price move so far ${change24h>=0?'+':''}${change24h.toFixed(2)}% in 24h, ${move1h>=0?'+':''}${move1h.toFixed(2)}% in the last hour`);
+  return{symbol:coin.symbol,price:coin.price,change24h:coin.change24h,gainRank:gainRank||null,
+    usdtVolume:coin.usdtVolume,coinVolume:coin.coinVolume,funding:coin.funding??null,perp:!!coin.perp,spot:!!coin.spot,
+    stage,earlyScore,spikeMultiple:+spike.toFixed(2),spikeClosed:+spikeClosed.toFixed(2),spikeForming:+spikeForming.toFixed(2),
+    acceleration:+acceleration.toFixed(2),peakCandleUsdt:Math.round(peakCandle),
+    quietBaseline15mUsdt:Math.round(base),priorDailyEstUsdt:Math.round(priorDailyEst),
+    whaleSize,whaleMultiple:+whaleMultiple.toFixed(2),maxCandleUsdt:Math.round(maxCandle4),
+    move1hPct:+move1h.toFixed(2),move15mPct:+move15m.toFixed(2),reasons,
+    alertWorthy:stage!=='Gainer (late)'&&spike>=3&&peakCandle>=15000&&(earlyScore>=55||whaleSize)};
+}
+function earlyList(rows){
+  return rows.filter(Boolean)
+    .filter(r=>r.priorDailyEstUsdt<=5000000&&r.spikeMultiple>=2.5&&r.peakCandleUsdt>=5000
+      &&(r.change24h||0)>=-5&&r.move1hPct>=-2&&r.earlyScore>=35)
+    .sort((a,b)=>b.earlyScore-a.earlyScore).slice(0,25);
+}
+const EARLY_RULES='Early activity: dead/quiet listed coins (quiet baseline up to ~$5M/day) watched on 15m candles for first activity before they reach the top gainers — latest forming/just-closed 15m volume vs the coin\'s own quiet 15m average (median of ~20h of prior candles), volume acceleration across consecutive candles, and whale-size single-candle notional. Whale-size is a volume proxy only; public APIs do not identify wallets, so it is not verified whale-wallet tracking. Stage: Early = 24h move under +10%, Waking = +10% to +15%, Gainer (late) = +15% or top-15 gainer. Early score 0-100 blends spike size, acceleration, prior quietness, small price move so far, and whale-size volume. Detection runs automatically every 10 minutes while the app/page is open (first check on page load).';
+
+async function revivalScanRaw(){const coins=await allCoins();
+  const earlySel=earlyCandidates(coins);
+  const earlyRows=await mapLimit(earlySel.pool,8,async c=>{const d=await candles(c.symbol,'15m',120);
+    const r=scoreEarly(c,d.candles,earlySel.gainRank.get(c.symbol));
+    return r?{...r,source:d.source}:null;});
+  const early=earlyList(earlyRows);
+  const {pool,gainRank}=revivalCandidates(coins,40);
+  const rows=await mapLimit(pool,6,async c=>{const d=await candles(c.symbol,'1d',200);
+    const r=scoreRevival(c,d.candles,gainRank.get(c.symbol));
+    return r?{...r,source:d.source}:null;});
+  const scored=rows.filter(Boolean).sort((a,b)=>b.revivalScore-a.revivalScore);
+  const revival=scored.filter(r=>r.volumeMultiple>=1.8&&(r.change24h||0)>=5&&r.revivalScore>=35).slice(0,25);
+  const liquid=coins.filter(c=>c.price>0&&(c.usdtVolume||0)>=50000&&c.change24h!=null).sort((a,b)=>b.change24h-a.change24h);
+  const bySymbol=new Map(scored.map(r=>[r.symbol,r]));
+  const topGainers=liquid.slice(0,15).map((c,i)=>{const r=bySymbol.get(c.symbol);
+    return{symbol:c.symbol,price:c.price,change24h:c.change24h,gainRank:i+1,usdtVolume:c.usdtVolume,
+      coinVolume:c.coinVolume,perp:!!c.perp,spot:!!c.spot,volumeMultiple:r?r.volumeMultiple:null,
+      revivalScore:r?r.revivalScore:null,distanceToRecentHighPct:r?r.distanceToRecentHighPct:null,
+      isNewRecentHigh:r?r.isNewRecentHigh:null};});
+  return{early,revival,topGainers,scanned:rows.length,earlyScanned:earlyRows.length,
+    candidates:pool.length,earlyCandidates:earlySel.pool.length,listed:coins.length,
+    rules:EARLY_RULES+' Dead Coin Revival: coins that were quiet/flat before (low prior ~30-day average daily volume, small prior price move) and suddenly get volume + price hype. Volume multiple = 24h USDT volume vs prior ~30-day daily average (median-based). Recent high = highest daily candle in the fetched history (up to 200 days) — public candle APIs do not give a verified all-time high, so it is not labelled ATH. Revival score 0-100 blends volume surge, 24h gain, prior quietness, prior flatness and closeness to the recent high.',
+    note:'Live scan in your browser: Binance spot via public data API (Gate.io spot fallback) plus Gate.io USDT perpetuals. Early detection runs automatically every 10 minutes while the app/page is open (first check on page load). Estimates only, not financial advice.'};}
+const revivalScan=()=>cached('revival',90000,revivalScanRaw);
+
+
+// ---- Astrological calculations (same code as lib/astro.js) ----
+/* Astronomical positions computed in code (no API key).
+   Sun/Moon: low-precision Meeus-style formulas. Planets: JPL Keplerian
+   elements (J2000 + rates/century), heliocentric -> geocentric ecliptic
+   longitude. Accuracy is approximate (arcminutes to a fraction of a degree
+   for the outer planets) — good enough for sign/aspect display, NOT for
+   navigation or scientific work.
+   IMPORTANT: astrology has no scientific evidence for predicting markets.
+   The astro score here is an experimental/entertainment lean, kept separate
+   from the evidence-based probability. */
+const RAD=Math.PI/180, DEG=180/Math.PI;
+const norm360=x=>((x%360)+360)%360;
+const angDiff=(a,b)=>{let d=norm360(a-b);return d>180?d-360:d;};
+const SIGNS=['Aries','Taurus','Gemini','Cancer','Leo','Virgo','Libra','Scorpio','Sagittarius','Capricorn','Aquarius','Pisces'];
+const ELEMENTS=['Fire','Earth','Air','Water'];
+const signOf=lon=>{const s=Math.floor(norm360(lon)/30);return{sign:SIGNS[s],element:ELEMENTS[s%4],degreeInSign:+(norm360(lon)%30).toFixed(2)};};
+function julianDate(date){return date.getTime()/86400000+2440587.5;}
+function sunLongitude(date){
+  const T=(julianDate(date)-2451545)/36525;
+  const L0=norm360(280.46646+T*(36000.76983+0.0003032*T));
+  const M=357.52911+T*(35999.05029-0.0001537*T);
+  const C=(1.914602-T*(0.004817+0.000014*T))*Math.sin(M*RAD)
+    +(0.019993-0.000101*T)*Math.sin(2*M*RAD)+0.000289*Math.sin(3*M*RAD);
+  return norm360(L0+C);
+}
+function moonPosition(date){
+  const T=(julianDate(date)-2451545)/36525;
+  const Lp=norm360(218.3164477+481267.88123421*T);
+  const D=norm360(297.8501921+445267.1114034*T);
+  const M=norm360(357.5291092+35900.0502909*T);
+  const Mp=norm360(134.9633964+477198.8675055*T);
+  const F=norm360(93.2720950+483202.0175233*T);
+  const lon=norm360(Lp+6.289*Math.sin(Mp*RAD)+1.274*Math.sin((2*D-Mp)*RAD)
+    +0.658*Math.sin(2*D*RAD)+0.214*Math.sin(2*Mp*RAD)-0.186*Math.sin(M*RAD)
+    -0.114*Math.sin(2*F*RAD));
+  const lat=5.128*Math.sin(F*RAD)+0.281*Math.sin((Mp+F)*RAD)+0.278*Math.sin((Mp-F)*RAD)
+    +0.173*Math.sin((2*D-F)*RAD);
+  const distKm=385000.56-20905*Math.cos(Mp*RAD)-3699*Math.cos((2*D-Mp)*RAD)-2956*Math.cos(2*D*RAD);
+  return{longitude:lon,latitude:lat,distanceKm:Math.round(distKm)};
+}
+// JPL Keplerian elements: [a(AU), e, I(deg), L(deg), longPeri(deg), longNode(deg)] + rates/century
+const ELEMENTS_TABLE={
+  Mercury:{el:[0.38709927,0.20563593,7.00497902,252.25032350,77.45779628,48.33076593],
+           rate:[0.00000037,0.00001906,-0.00594749,149472.67411175,0.16047689,-0.12534081]},
+  Venus:{el:[0.72333566,0.00677672,3.39467605,181.97909950,131.60246718,76.67984255],
+         rate:[0.00000390,-0.00004107,-0.00078890,58517.81538729,0.00268329,-0.27769418]},
+  Earth:{el:[1.00000261,0.01671123,-0.00001531,100.46457166,102.93768193,0],
+         rate:[0.00000562,-0.00004392,-0.01294668,35999.37244981,0.32327364,0]},
+  Mars:{el:[1.52371034,0.09339410,1.84969142,-4.55343205,-23.94362959,49.55953891],
+        rate:[0.00001847,0.00007882,-0.00813131,19140.30268499,0.44441088,-0.29257343]},
+  Jupiter:{el:[5.20288700,0.04838624,1.30439695,34.39644051,14.72847983,100.47390909],
+           rate:[-0.00011607,-0.00013253,-0.00183714,3034.74612775,0.21252668,0.20469106]},
+  Saturn:{el:[9.53667594,0.05386179,2.48599187,49.95424423,92.59887831,113.66242448],
+          rate:[-0.00125060,-0.00050991,0.00193609,1222.49362201,-0.41897216,-0.28867794]},
+  Uranus:{el:[19.18916464,0.04725744,0.77263783,313.23810451,170.95427630,74.01692503],
+          rate:[-0.00196176,-0.00004397,-0.00242939,428.48202785,0.40805281,0.04240589]},
+  Neptune:{el:[30.06992276,0.00859048,1.77004347,-55.12002969,44.96476227,131.78422574],
+           rate:[0.00026291,0.00005105,0.00035372,218.45945325,-0.32241464,-0.00508664]},
+};
+function heliocentric(name,date){
+  const T=(julianDate(date)-2451545)/36525;
+  const {el,rate}=ELEMENTS_TABLE[name];
+  const [a,e,I,L,peri,node]=el.map((v,i)=>v+rate[i]*T);
+  const w=peri-node;                       // argument of perihelion
+  const M=norm360(L-peri);                 // mean anomaly
+  let E=M+e*DEG*Math.sin(M*RAD);
+  for(let i=0;i<8;i++){const dE=(M-(E-e*DEG*Math.sin(E*RAD)))/(1-e*Math.cos(E*RAD));E+=dE;if(Math.abs(dE)<1e-8)break;}
+  const xp=a*(Math.cos(E*RAD)-e), yp=a*Math.sqrt(1-e*e)*Math.sin(E*RAD);
+  const v=Math.atan2(yp,xp), r=Math.hypot(xp,yp);
+  const u=v+w*RAD;                          // argument of latitude
+  const x=r*(Math.cos(node*RAD)*Math.cos(u)-Math.sin(node*RAD)*Math.sin(u)*Math.cos(I*RAD));
+  const y=r*(Math.sin(node*RAD)*Math.cos(u)+Math.cos(node*RAD)*Math.sin(u)*Math.cos(I*RAD));
+  const z=r*(Math.sin(u)*Math.sin(I*RAD));
+  return{x,y,z,r};
+}
+function planetLongitude(name,date,earth){
+  const p=heliocentric(name,date), e=earth||heliocentric('Earth',date);
+  return norm360(Math.atan2(p.y-e.y,p.x-e.x)*DEG);
+}
+const PLANETS=['Mercury','Venus','Mars','Jupiter','Saturn','Uranus','Neptune'];
+function bodiesAt(date){
+  const earth=heliocentric('Earth',date);
+  const sun=sunLongitude(date), moon=moonPosition(date);
+  const bodies=[{name:'Sun',longitude:+sun.toFixed(3),...signOf(sun)},
+                {name:'Moon',longitude:+moon.longitude.toFixed(3),latitude:+moon.latitude.toFixed(3),
+                 distanceKm:moon.distanceKm,...signOf(moon.longitude)}];
+  for(const name of PLANETS){
+    const lon=planetLongitude(name,date,earth);
+    const tomorrow=new Date(date.getTime()+86400000);
+    const lonNext=planetLongitude(name,tomorrow);
+    bodies.push({name,longitude:+lon.toFixed(3),...signOf(lon),
+      retrograde:angDiff(lonNext,lon)<0,
+      motionDegPerDay:+angDiff(lonNext,lon).toFixed(4)});
+  }
+  return bodies;
+}
+function moonPhase(date,bodies){
+  const b=bodies||bodiesAt(date);
+  const sun=b.find(x=>x.name==='Sun').longitude, moon=b.find(x=>x.name==='Moon').longitude;
+  const elong=norm360(moon-sun);                       // 0 new, 90 first quarter, 180 full
+  const illumination=Math.round((1-Math.cos(elong*RAD))/2*1000)/10;
+  const ageDays=+(elong/360*29.530589).toFixed(1);
+  const names=['New Moon','Waxing Crescent','First Quarter','Waxing Gibbous','Full Moon','Waning Gibbous','Last Quarter','Waning Crescent'];
+  const idx=Math.floor(((elong+22.5)%360)/45);
+  return{elongationDeg:+elong.toFixed(2),illuminationPct:illumination,ageDays,
+    phaseName:names[idx],waxing:elong<180};
+}
+const ASPECTS=[{name:'conjunction',angle:0,symbol:'☌'},{name:'sextile',angle:60,symbol:'⚹'},
+  {name:'square',angle:90,symbol:'□'},{name:'trine',angle:120,symbol:'△'},
+  {name:'opposition',angle:180,symbol:'☍'}];
+function aspectsBetween(bodies,extra){
+  const out=[];
+  const list=extra?[...bodies,...extra]:bodies;
+  for(let i=0;i<bodies.length;i++)for(let j=i+1;j<list.length;j++){
+    const a=bodies[i],b=list[j];
+    const sep=Math.abs(angDiff(a.longitude,b.longitude));
+    for(const asp of ASPECTS){
+      const orb=Math.abs(sep-asp.angle);
+      const maxOrb=(a.name==='Sun'||a.name==='Moon'||b.name==='Sun'||b.name==='Moon')?8:6;
+      if(orb<=maxOrb)out.push({a:a.name,b:b.name,aspect:asp.name,symbol:asp.symbol,
+        separationDeg:+sep.toFixed(2),orbDeg:+orb.toFixed(2)});
+    }
+  }
+  return out.sort((x,y)=>x.orbDeg-y.orbDeg);
+}
+/* Experimental astrological lean. Transparent heuristic weights, NOT evidence.
+   Benefic (Jupiter/Venus) harmonious aspects to Sun/Moon score positive;
+   malefic (Mars/Saturn) hard aspects score negative; Mercury retrograde and
+   waning moon score mildly negative in traditional financial-astrology lore. */
+function astroScore(bodies,aspects,phase,transitAspects){
+  let score=50;const reasons=[];
+  const add=(pts,text)=>{score+=pts;reasons.push({points:pts,text});};
+  for(const asp of aspects){
+    const pair=[asp.a,asp.b];
+    const luminary=pair.includes('Sun')||pair.includes('Moon');
+    const benefic=pair.includes('Jupiter')||pair.includes('Venus');
+    const malefic=pair.includes('Mars')||pair.includes('Saturn');
+    const tight=1-asp.orbDeg/8;
+    if(luminary&&benefic&&(asp.aspect==='trine'||asp.aspect==='sextile'||asp.aspect==='conjunction'))
+      add(+(6*tight).toFixed(1),`${asp.a} ${asp.symbol} ${asp.b} (${asp.aspect}, orb ${asp.orbDeg}°) — traditionally benefic`);
+    else if(luminary&&malefic&&(asp.aspect==='square'||asp.aspect==='opposition'))
+      add(+(-6*tight).toFixed(1),`${asp.a} ${asp.symbol} ${asp.b} (${asp.aspect}, orb ${asp.orbDeg}°) — traditionally malefic`);
+    else if(pair.includes('Jupiter')&&pair.includes('Saturn')&&asp.aspect==='conjunction')
+      add(3,`Jupiter ☌ Saturn — traditionally expansion meets structure`);
+  }
+  const merc=bodies.find(b=>b.name==='Mercury');
+  if(merc&&merc.retrograde)add(-5,'Mercury retrograde (apparent backward motion) — traditionally caution/whipsaw');
+  if(phase)add(phase.waxing?3:-3,`${phase.phaseName}, ${phase.illuminationPct}% illuminated, ${phase.waxing?'waxing':'waning'} moon`);
+  if(transitAspects)for(const asp of transitAspects.slice(0,6)){
+    if((asp.b==='Natal Sun'||asp.b==='Natal Moon')&&(asp.a==='Jupiter'||asp.a==='Venus')&&
+       (asp.aspect==='trine'||asp.aspect==='sextile'||asp.aspect==='conjunction'))
+      add(3,`Transit ${asp.a} ${asp.symbol} ${asp.b} (orb ${asp.orbDeg}°)`);
+    else if((asp.b==='Natal Sun'||asp.b==='Natal Moon')&&(asp.a==='Mars'||asp.a==='Saturn')&&
+       (asp.aspect==='square'||asp.aspect==='opposition'))
+      add(-3,`Transit ${asp.a} ${asp.symbol} ${asp.b} (orb ${asp.orbDeg}°)`);
+  }
+  score=Math.max(5,Math.min(95,Math.round(score)));
+  if(!reasons.length)reasons.push({points:0,text:'No major luminary aspects within orb — astro lean neutral'});
+  return{leanBullishPct:score,leanBearishPct:100-score,reasons,
+    method:'Heuristic traditional-aspect weights (benefic/malefic aspects to Sun/Moon, Mercury retrograde, moon phase, transits to first-data chart). Experimental/entertainment only — astrology has no scientific evidence for predicting markets.'};
+}
+function upcomingEvents(fromDate,days=30,opts={}){
+  const events=[];const stepMs=6*3600*1000;
+  const start=fromDate.getTime(),end=start+days*86400000;
+  let prev=bodiesAt(new Date(start));
+  let prevPhase=moonPhase(new Date(start),prev).elongationDeg;
+  const prevMercRetro=prev.find(b=>b.name==='Mercury').retrograde;
+  let mercRetro=prevMercRetro;
+  for(let t=start+stepMs;t<=end;t+=stepMs){
+    const date=new Date(t),bodies=bodiesAt(date);
+    // Moon phase quarters: elongation crossing 0/90/180/270
+    const elong=moonPhase(date,bodies).elongationDeg;
+    for(const target of[0,90,180,270]){
+      const crossed=target===0?(prevPhase>270&&elong<90)
+        :(prevPhase<target&&elong>=target);
+      if(crossed)events.push({date:new Date(t).toISOString(),
+        event:target===0?'New Moon':target===90?'First Quarter Moon':target===180?'Full Moon':'Last Quarter Moon',
+        kind:'moon-phase'});
+    }
+    prevPhase=elong;
+    // Sign ingresses
+    for(const b of bodies){
+      if(opts.excludeMoonIngress&&b.name==='Moon')continue;
+      const p=prev.find(x=>x.name===b.name);
+      if(p&&p.sign!==b.sign)events.push({date:new Date(t).toISOString(),
+        event:`${b.name} enters ${b.sign}`,kind:'ingress'});
+    }
+    // Mercury retrograde start/end
+    const mr=bodies.find(b=>b.name==='Mercury').retrograde;
+    if(mr!==mercRetro){events.push({date:new Date(t).toISOString(),
+      event:mr?'Mercury retrograde begins (approx)':'Mercury retrograde ends (approx)',kind:'mercury'});
+      mercRetro=mr;}
+    prev=bodies;
+  }
+  // Exact major aspects (separation crossing the aspect angle), daily sampling
+  const watched=[['Sun','Jupiter'],['Sun','Saturn'],['Sun','Mars'],['Moon','Jupiter'],
+    ['Venus','Jupiter'],['Mars','Jupiter'],['Mars','Saturn'],['Jupiter','Saturn'],['Sun','Mercury'],['Sun','Venus']];
+  for(const [an,bn] of watched){
+    let prevSep=null;
+    for(let t=start;t<=end;t+=86400000){
+      const bodies=bodiesAt(new Date(t));
+      const a=bodies.find(x=>x.name===an),b=bodies.find(x=>x.name===bn);
+      const sep=Math.abs(angDiff(a.longitude,b.longitude));
+      if(prevSep!==null)for(const asp of ASPECTS){
+        if(asp.angle===0)continue;
+        if((prevSep-asp.angle)*(sep-asp.angle)<0&&Math.abs(sep-prevSep)<5)
+          events.push({date:new Date(t).toISOString(),
+            event:`${an} ${asp.symbol} ${bn} exact (${asp.name}, approx)`,kind:'aspect'});
+      }
+      prevSep=sep;
+    }
+  }
+  const seen=new Set();
+  return events.filter(e=>{const k=e.event+e.date.slice(0,10);if(seen.has(k))return false;seen.add(k);return true;})
+    .sort((a,b)=>a.date.localeCompare(b.date)).slice(0,opts.limit||24);
+}
+
+const CYCLES={Mercury:0.2408,Venus:0.6152,Mars:1.8808,Jupiter:11.862,Saturn:29.447,Uranus:84.017,Neptune:164.79};
+function planetaryCycles(launchDate,now){
+  const ageYears=(now-launchDate)/(365.25*86400000);
+  const cycles=Object.entries(CYCLES).map(([planet,periodYears])=>{
+    const completed=Math.floor(ageYears/periodYears);
+    const fraction=(ageYears/periodYears)-completed;
+    const nextReturn=new Date(launchDate.getTime()+(completed+1)*periodYears*365.25*86400000);
+    return{planet,periodYears,ageYears:+ageYears.toFixed(3),returnsCompleted:completed,
+      cycleFractionPct:+(fraction*100).toFixed(1),nextReturnApprox:nextReturn.toISOString(),
+      note:planet+' return = transiting '+planet+' back near its launch longitude (cycle timing only, approximate period)'};
+  });
+  // Solar return: next anniversary of launch date
+  const nextSolar=new Date(Date.UTC(now.getUTCFullYear(),launchDate.getUTCMonth(),launchDate.getUTCDate()));
+  if(nextSolar<=now)nextSolar.setUTCFullYear(nextSolar.getUTCFullYear()+1);
+  return{ageYears:+ageYears.toFixed(3),ageDays:Math.floor((now-launchDate)/86400000),
+    nextSolarReturnApprox:nextSolar.toISOString(),cycles};
+}
+function upcomingTransitAspects(natalBodies,fromDate,days=90){
+  const out=[];const start=fromDate.getTime(),end=start+days*86400000;
+  const natal=natalBodies.filter(b=>b.name!=='Moon'||true);
+  let prev=null,prevDate=null;
+  for(let t=start;t<=end;t+=86400000){
+    const bodies=bodiesAt(new Date(t));
+    if(prev){
+      for(const tr of bodies)for(const na of natal){
+        if(tr.name==='Moon')continue; // Moon transits are daily noise at this sampling
+        const sep=Math.abs(angDiff(tr.longitude,na.longitude));
+        const pTr=prev.find(x=>x.name===tr.name);
+        const prevSep=Math.abs(angDiff(pTr.longitude,na.longitude));
+        for(const asp of ASPECTS){
+          if((prevSep-asp.angle)*(sep-asp.angle)<0&&Math.abs(sep-prevSep)<4)
+            out.push({date:new Date(t).toISOString(),kind:'transit-aspect',
+              event:`Transit ${tr.name} ${asp.symbol} natal ${na.name} exact (${asp.name}, approx)`});
+        }
+      }
+    }
+    prev=bodies;prevDate=t;
+  }
+  const seen=new Set();
+  return out.filter(e=>{const k=e.event;if(seen.has(k))return false;seen.add(k);return true;})
+    .sort((a,b)=>a.date.localeCompare(b.date)).slice(0,30);
+}
+function astroAnalysis(now,launch){
+  const bodies=bodiesAt(now);
+  const phase=moonPhase(now,bodies);
+  const aspects=aspectsBetween(bodies);
+  let natal=null,transitAspects=null,cycles=null,upcomingTransits=null;
+  const launchDate=launch instanceof Date?launch:(launch&&launch.date?new Date(launch.date):null);
+  if(launchDate&&!isNaN(launchDate)){
+    const natalBodies=bodiesAt(launchDate);
+    natal={basis:(launch&&launch.source)||'First available daily candle in fetched exchange history — a proxy chart, NOT a verified coin launch/genesis date',
+      date:launchDate.toISOString(),bodies:natalBodies,
+      moonPhaseAtLaunch:moonPhase(launchDate,natalBodies),
+      natalAspects:aspectsBetween(natalBodies).slice(0,16),
+      ascendantAndHouses:'Unavailable — exact launch time and location are not known from public data, so Ascendant/houses are not invented. Date-only launch dates also make the natal Moon position approximate (Moon moves ~13°/day).'};
+    const natalPoints=natalBodies.map(b=>({name:'Natal '+b.name,longitude:b.longitude}));
+    transitAspects=aspectsBetween(bodies,natalPoints)
+      .filter(a=>a.b.startsWith('Natal'));
+    cycles=planetaryCycles(launchDate,now);
+    upcomingTransits=upcomingTransitAspects(natalBodies,now,90);
+  }
+  const score=astroScore(bodies,aspects,phase,transitAspects);
+  return{asOf:now.toISOString(),bodies,moonPhase:phase,aspects:aspects.slice(0,16),
+    natal,transitAspects:transitAspects?transitAspects.slice(0,16):null,planetaryCycles:cycles,
+    upcomingTransitAspects90d:upcomingTransits,
+    upcomingEvents:upcomingEvents(now,30),upcomingEvents90d:upcomingEvents(now,90,{excludeMoonIngress:true,limit:40}),score,
+    accuracyNote:'Positions are approximate (low-precision Sun/Moon formulas, JPL Keplerian planet elements, tropical zodiac). Event dates are approximate to within about a day.',
+    disclaimer:'Astrology has no scientific evidence for predicting markets. This section is experimental/entertainment and must not be treated as a success method or financial advice.'};
+}
+
+// ---- Deep Direction math (same code as lib/deep.js) ----
+/* Deep Direction: evidence-based math/technical/fundamental analysis, with the
+   astrological lean kept separate (max 10% in the combined view, clearly
+   labelled). Astrology has no scientific evidence for predicting markets. */
+const pct=(a,b)=>b?+(((a/b)-1)*100).toFixed(2):null;
+
+function fibonacci(candles){
+  const s=candles.slice(-90);
+  let hi=-Infinity,lo=Infinity,hiIdx=0,loIdx=0;
+  s.forEach((c,i)=>{if(c.h>hi){hi=c.h;hiIdx=i;}if(c.l<lo){lo=c.l;loIdx=i;}});
+  const uptrend=loIdx<hiIdx; // low came first, then high
+  const range=hi-lo;
+  const retr=[0.236,0.382,0.5,0.618,0.786].map(r=>({ratio:r,
+    price:uptrend?hi-range*r:lo+range*r}));
+  const ext=[1.272,1.618,2.0].map(r=>({ratio:r,
+    price:Math.max(0,uptrend?lo+range*r:hi-range*r)})); // a price can never be negative
+  return{swingHigh:hi,swingLow:lo,uptrend,retracements:retr,extensions:ext,
+    basis:'Highest high / lowest low of the last 90 daily candles'};
+}
+function pivots(daily){
+  if(daily.length<2)return null;
+  const p=daily[daily.length-2]; // previous closed daily candle (last may be forming)
+  const P=(p.h+p.l+p.c)/3;
+  return{pivot:P,r1:2*P-p.l,r2:P+(p.h-p.l),r3:p.h+2*(P-p.l),
+    s1:2*P-p.h,s2:P-(p.h-p.l),s3:p.l-2*(p.h-P),
+    basis:'Classic floor pivots from the previous daily candle'};
+}
+function regression(daily,days){
+  const s=daily.slice(-days);if(s.length<10)return null;
+  const y=s.map(c=>Math.log(c.c)),n=y.length;
+  const mx=(n-1)/2,my=I.avg(y);
+  let num=0,den=0;for(let i=0;i<n;i++){num+=(i-mx)*(y[i]-my);den+=(i-mx)**2;}
+  const slope=den?num/den:0,intercept=my-slope*mx;
+  let ssRes=0,ssTot=0;
+  for(let i=0;i<n;i++){const fit=intercept+slope*i;ssRes+=(y[i]-fit)**2;ssTot+=(y[i]-my)**2;}
+  const r2=ssTot?1-ssRes/ssTot:0;
+  const price=I.last(s).c;
+  return{days:n,slopePctPerDay:+((Math.exp(slope)-1)*100).toFixed(3),r2:+r2.toFixed(3),
+    projected7d:price*Math.exp(slope*7),projected30d:price*Math.exp(slope*30),
+    note:'Log-price linear regression extrapolation — a trend line, not a forecast guarantee'};
+}
+function volatility(daily,candles4h){
+  const closes=daily.map(c=>c.c);
+  const rets=[];for(let i=1;i<closes.length;i++)rets.push(Math.log(closes[i]/closes[i-1]));
+  const last30=rets.slice(-30),m=I.avg(last30);
+  const sd=Math.sqrt(I.avg(last30.map(r=>(r-m)**2)));
+  const a=I.atr(candles4h),price=I.last(closes);
+  return{atr4h:a,atrPctOfPrice:price?+(a/price*100).toFixed(2):null,
+    realizedVol30dAnnualizedPct:+(sd*Math.sqrt(365)*100).toFixed(1),
+    dailyMoveStdPct:+(sd*100).toFixed(2)};
+}
+function volumeProfile(daily){
+  const s=daily.slice(-90);if(s.length<20)return null;
+  const lo=Math.min(...s.map(c=>c.l)),hi=Math.max(...s.map(c=>c.h));
+  if(!(hi>lo))return null;
+  const bins=20,width=(hi-lo)/bins,vol=new Array(bins).fill(0);
+  for(const c of s){
+    const qv=c.quoteVolume||c.volume*c.c;
+    const from=clamp(Math.floor((c.l-lo)/width),0,bins-1);
+    const to=clamp(Math.floor((c.h-lo)/width),0,bins-1);
+    for(let b=from;b<=to;b++)vol[b]+=qv/(to-from+1);
+  }
+  const total=vol.reduce((a,b)=>a+b,0);
+  const pocIdx=vol.indexOf(Math.max(...vol));
+  // 70% value area around POC
+  let vaVol=vol[pocIdx],vaLo=pocIdx,vaHi=pocIdx;
+  while(vaVol<total*0.7&&(vaLo>0||vaHi<bins-1)){
+    const nextLo=vaLo>0?vol[vaLo-1]:-1,nextHi=vaHi<bins-1?vol[vaHi+1]:-1;
+    if(nextHi>=nextLo){vaHi++;vaVol+=vol[vaHi];}else{vaLo--;vaVol+=vol[vaLo];}
+  }
+  const price=I.last(s).c;
+  return{pointOfControl:lo+width*(pocIdx+0.5),
+    valueAreaLow:lo+width*vaLo,valueAreaHigh:lo+width*(vaHi+1),
+    priceVsPocPct:pct(price,lo+width*(pocIdx+0.5)),
+    basis:'Quote volume by price, 20 bins over last 90 daily candles (approximation — daily candles spread volume across their range)'};
+}
+function performance(daily){
+  const closes=daily.map(c=>c.c),price=I.last(closes);
+  const at=n=>closes.length>n?closes[closes.length-1-n]:null;
+  return{change1dPct:pct(price,at(1)),change7dPct:pct(price,at(7)),
+    change30dPct:pct(price,at(30)),change90dPct:pct(price,at(90))};
+}
+function whaleProxy(hourly){
+  if(!hourly||hourly.length<24)return null;
+  const qv=hourly.map(c=>c.quoteVolume||c.volume*c.c);
+  const sorted=[...qv].sort((a,b)=>a-b);
+  const median=sorted[Math.floor(sorted.length/2)]||1;
+  const max=Math.max(...qv),lastQv=I.last(qv);
+  return{largestHourlyUsdt:Math.round(max),medianHourlyUsdt:Math.round(median),
+    largestVsMedian:+(max/median).toFixed(2),latestHourVsMedian:+(lastQv/median).toFixed(2),
+    note:'Whale-size volume proxy from hourly candles only — public candle APIs do not identify wallets, so this is not verified whale-wallet tracking'};
+}
+function historyStats(daily){
+  if(!daily.length)return null;
+  const hi=Math.max(...daily.map(c=>c.h)),lo=Math.min(...daily.map(c=>c.l));
+  const price=I.last(daily).c;
+  return{firstDataDate:new Date(daily[0].t*1000).toISOString(),
+    candlesFetched:daily.length,
+    fetchedHistoryHigh:hi,fetchedHistoryLow:lo,
+    drawdownFromFetchedHighPct:pct(price,hi),
+    note:'First candle returned by the exchange API for the requested history — not a verified launch date, and the high is the fetched-history high, not a verified all-time high'};
+}
+/* Volume-required-for-target estimate + futures liquidation calculator.
+   Both are transparent approximations, not guarantees / not financial advice. */
+function median(a){if(!a.length)return null;const s=[...a].sort((x,y)=>x-y);return s[Math.floor(s.length/2)];}
+function quantile(a,q){if(!a.length)return null;const s=[...a].sort((x,y)=>x-y);
+  return s[clamp(Math.floor(q*s.length),0,s.length-1)];}
+const qvOf=c=>c.quoteVolume||(c.volume||0)*c.c;
+
+/* Estimate volume needed for a target price move.
+   Model: Amihud-style linear price impact. On historical up-days (and
+   down-days for lower targets), daily log-move r ≈ a * (daily USDT volume /
+   quiet-average daily USDT volume), i.e. a is the median log-move achieved
+   per 1x quiet-average volume. Required volume multiple ≈ |log(target/
+   current)| / a; the 25th/75th percentiles of a give a low/high range
+   (a larger a means price moved more per unit volume, so less volume is
+   estimated). Read the result as total trading volume during the move,
+   expressed also as multiples of a quiet day / current 24h volume. This is
+   a rough historical relationship: order-book depth, sell walls, news and
+   market-wide moves can change the real volume needed completely. */
+function volumeTargets(daily,price,meta){
+  if(!daily||daily.length<20||!(price>0))return null;
+  const vols=daily.map(qvOf).filter(v=>v>0);
+  if(vols.length<20)return null;
+  const prior=vols.slice(-61,-1).length>=10?vols.slice(-61,-1):vols.slice(0,-1);
+  const quietAvg=median(prior)||median(vols);
+  const current24h=(meta&&meta.usdtVolume>0)?meta.usdtVolume:vols[vols.length-1];
+  const coinVolume24h=(meta&&meta.coinVolume!=null)?meta.coinVolume
+    :(price?current24h/price:null);
+  function impactCoefficients(direction){
+    const out=[];
+    const start=Math.max(1,daily.length-180);
+    for(let i=start;i<daily.length;i++){
+      const prev=daily[i-1].c,cur=daily[i].c,v=qvOf(daily[i]);
+      if(!(prev>0&&cur>0&&v>0&&quietAvg>0))continue;
+      const r=Math.log(cur/prev),multiple=v/quietAvg;
+      if(direction>0?r>0.002:r<-0.002){
+        const a=Math.abs(r)/Math.max(multiple,0.05);
+        if(isFinite(a)&&a>0)out.push(a);
+      }
+    }
+    return out;
+  }
+  function modelFor(direction){
+    const coeffs=impactCoefficients(direction);
+    // Fallback: typical daily move (std of log returns) at ~1x quiet volume.
+    const rets=[];for(let i=Math.max(1,daily.length-60);i<daily.length;i++)
+      rets.push(Math.log(daily[i].c/daily[i-1].c));
+    const mean=rets.reduce((a,b)=>a+b,0)/(rets.length||1);
+    const sd=Math.sqrt(rets.reduce((a,r)=>a+(r-mean)**2,0)/(rets.length||1))||0.02;
+    const fallback=clamp(sd,0.002,0.25);
+    const enough=coeffs.length>=10;
+    const aTypical=enough?clamp(median(coeffs),0.001,0.5):fallback;
+    const aStrong=enough?clamp(quantile(coeffs,0.75),aTypical,0.6):aTypical*1.6; // price moves easily -> low volume end
+    const aWeak=enough?clamp(quantile(coeffs,0.25),0.0005,aTypical):aTypical*0.6; // price moves hard -> high volume end
+    return{aTypical,aStrong,aWeak,sampleDays:coeffs.length,
+      confidence:coeffs.length>=40?'medium':coeffs.length>=15?'low-medium':'low',
+      usedFallback:!enough};
+  }
+  const upModel=modelFor(1),downModel=modelFor(-1);
+  function estimate(targetPrice){
+    if(!(targetPrice>0)||targetPrice===price)return null;
+    const direction=targetPrice>price?1:-1;
+    const model=direction>0?upModel:downModel;
+    const move=Math.abs(Math.log(targetPrice/price));
+    const totalFor=a=>quietAvg*clamp(move/a,0.05,5000);
+    const totalTypical=totalFor(model.aTypical);
+    const totalLow=totalFor(model.aStrong),totalHigh=totalFor(model.aWeak);
+    const round=x=>Math.round(x);
+    return{targetPrice,movePct:+(((targetPrice/price)-1)*100).toFixed(2),direction:direction>0?'up':'down',
+      estimatedTotalVolumeUsdt:{low:round(totalLow),typical:round(totalTypical),high:round(totalHigh)},
+      estimatedTotal24hVolumeUsdt:{low:round(totalLow),typical:round(totalTypical),high:round(totalHigh)},
+      estimatedAdditionalVolumeUsdt:{low:round(Math.max(0,totalLow-current24h)),
+        typical:round(Math.max(0,totalTypical-current24h)),high:round(Math.max(0,totalHigh-current24h))},
+      multipleVsQuietAverage:+(totalTypical/quietAvg).toFixed(2),
+      multipleVsCurrent24h:current24h?+(totalTypical/current24h).toFixed(2):null,
+      confidence:model.confidence};
+  }
+  const presets=[10,20,40,50,60,80,100,-10,-20,-40]
+    .map(p=>estimate(price*(1+p/100))).filter(Boolean);
+  const example20=presets.find(r=>r.movePct===20);
+  return{
+    currentPrice:price,current24hVolumeUsdt:Math.round(current24h),
+    current24hCoinVolume:coinVolume24h!=null?Math.round(coinVolume24h):null,
+    quietAverageDailyVolumeUsdt:Math.round(quietAvg),
+    currentMultipleVsQuiet:+(current24h/quietAvg).toFixed(2),
+    model:{up:upModel,down:downModel,
+      formula:'Amihud-style linear price impact: estimated total volume during the move = quiet-average daily volume × |log(target/current)| / a, where a = median historical daily log-move per 1× quiet-average volume on same-direction days (last 180 daily candles). Range uses the 25th–75th percentile of a.',
+      basis:`Quiet average = median daily USDT volume of the prior ${prior.length} days. Current 24h volume is ${+(current24h/quietAvg).toFixed(2)}× that quiet average.`},
+    targets:presets,
+    workedExample:example20?`Example reading: from the current price, a +20% target (${example20.targetPrice}) is estimated to need about $${example20.estimatedTotal24hVolumeUsdt.typical.toLocaleString()} total USDT volume during the move (range $${example20.estimatedTotal24hVolumeUsdt.low.toLocaleString()}–$${example20.estimatedTotal24hVolumeUsdt.high.toLocaleString()}), i.e. about ${example20.multipleVsQuietAverage}× the quiet-average day. In the user's style: if $2M volume took a token to 10 cents, this same formula estimates the volume for 12/14/15/16/18/20 cents from that coin's own history — enter 0.12, 0.14 etc. as custom targets when price is near 0.10.`:null,
+    confidence:upModel.confidence,
+    disclaimer:'Estimate only, from the historical price/volume relationship. Order-book depth, sell walls, unlocks, news and whole-market moves can make the real volume needed far lower or far higher. Volume alone does not guarantee any price target. Analysis only, not financial advice.',
+  };
+}
+
+/* Futures liquidation estimate.
+   Position notional N = margin × leverage. Backing B = margin (isolated)
+   or whole wallet (cross). Equity reaches maintenance margin (rate × N)
+   after an adverse move fraction m = B/N − maintenanceRate, so:
+     isolated long  liq ≈ entry × (1 − 1/leverage + maintenanceRate)
+     isolated short liq ≈ entry × (1 + 1/leverage − maintenanceRate)
+     cross uses B = wallet instead of margin in m.
+   Real exchanges use mark price, maintenance tiers, fees and funding, so
+   the real liquidation price will differ. */
+function liquidation(input){
+  const wallet=+input.wallet,margin=+input.margin,entry=+input.entryPrice;
+  const leverage=clamp(+input.leverage||1,1,200);
+  const maintenanceRate=clamp((+input.maintenanceRatePct||0.5)/100,0,0.5);
+  if(!(wallet>0&&margin>0&&entry>0))return{error:'Wallet, margin and entry price must all be above 0.'};
+  if(margin>wallet)return{error:'Margin used cannot be more than the futures wallet balance.'};
+  const notional=margin*leverage,quantity=notional/entry;
+  function side(direction,mode){
+    const backing=mode==='cross'?wallet:margin;
+    const moveFrac=backing/notional-maintenanceRate;
+    const alreadyAtRisk=moveFrac<=0;
+    const liqPrice=alreadyAtRisk?entry:entry*(direction==='long'?1-moveFrac:1+moveFrac);
+    const lossAtLiquidation=Math.min(backing,notional*Math.max(moveFrac,0));
+    // Remaining wallet is derived from the ROUNDED loss, so the two figures
+    // always add back up to the wallet (previously each was rounded on its
+    // own, which could make them disagree by a cent/cent-rounding step).
+    const lossRounded=+lossAtLiquidation.toFixed(2);
+    return{direction,mode,backingUsdt:backing,
+      liquidationPrice:liqPrice,
+      moveToLiquidationPct:+(Math.max(moveFrac,0)*100).toFixed(4),
+      lossAtLiquidationUsdt:lossRounded,
+      remainingWalletUsdt:+(wallet-lossRounded).toFixed(2),
+      alreadyAtRisk};
+  }
+  const rows=[side('long','isolated'),side('long','cross'),
+    side('short','isolated'),side('short','cross')];
+  const selMode=input.mode==='cross'?'cross':'isolated';
+  const longRow=rows.find(r=>r.direction==='long'&&r.mode===selMode);
+  const shortRow=rows.find(r=>r.direction==='short'&&r.mode===selMode);
+  const pnlTable=[-10,-5,-2,-1,-0.5,0.5,1,2,5,10].map(p=>{
+    const f=p/100;
+    const cap=(pnl,row)=>Math.max(pnl,-row.lossAtLiquidationUsdt);
+    return{priceMovePct:p,price:entry*(1+f),
+      longPnlUsdt:+cap(notional*f,longRow).toFixed(2),
+      shortPnlUsdt:+cap(-notional*f,shortRow).toFixed(2),
+      longLiquidated:p<=-longRow.moveToLiquidationPct,
+      shortLiquidated:p>=shortRow.moveToLiquidationPct};
+  });
+  const warnings=[];
+  if(leverage>=100)warnings.push(`At ${leverage}× isolated, liquidation is only about ${longRow.moveToLiquidationPct}% away — a tiny normal price wiggle can liquidate the position. Extremely risky.`);
+  else if(leverage>=50)warnings.push(`At ${leverage}× isolated, liquidation is only about ${longRow.moveToLiquidationPct}% away. Very risky.`);
+  else if(leverage>=20)warnings.push(`At ${leverage}× isolated, liquidation is about ${longRow.moveToLiquidationPct}% away. High risk.`);
+  if(selMode==='cross')warnings.push('Cross margin puts the whole futures wallet behind this position — liquidation can lose far more than the margin used.');
+  return{walletUsdt:wallet,marginUsdt:margin,leverage,entryPrice:entry,
+    maintenanceRatePct:+(maintenanceRate*100).toFixed(4),
+    positionSizeUsdt:+notional.toFixed(2),quantity,
+    rows,pnlTable,warnings,
+    formulas:{
+      isolatedLong:'entry × (1 − 1/leverage + maintenance rate)',
+      isolatedShort:'entry × (1 + 1/leverage − maintenance rate)',
+      cross:'same, but backing = whole wallet: adverse move to liquidation ≈ wallet/(margin×leverage) − maintenance rate'},
+    disclaimer:'Approximation only. Real liquidation depends on the exchange mark price, maintenance-margin tiers, trading fees, funding payments and other open positions. Fees/funding are not included. Demo/analysis only, not financial advice. High leverage can lose the whole margin or wallet very quickly.'};
+}
+
+/* input: {symbol, meta, candles4h, daily, hourly, btcDaily, timeframes,
+   fundamentals (CoinGecko-shaped or null), openInterest (or null), now} */
+function deepAnalysis(input){
+  const {symbol,meta,candles4h,daily,hourly,btcDaily,timeframes,fundamentals,openInterest}=input;
+  const now=input.now||new Date();
+  const base=analyzeCandles(candles4h,{funding:meta?meta.funding:null});
+  const price=base.price;
+  const fib=fibonacci(daily),piv=pivots(daily);
+  const reg30=regression(daily,30),reg90=regression(daily,90);
+  const vol=volatility(daily,candles4h),vp=volumeProfile(daily);
+  const perf=performance(daily);
+  const btcPerf=btcDaily&&btcDaily.length?performance(btcDaily):null;
+  const relStrength=(btcPerf&&symbol!=='BTC')?{
+    vsBtc7dPct:(perf.change7dPct!=null&&btcPerf.change7dPct!=null)?+(perf.change7dPct-btcPerf.change7dPct).toFixed(2):null,
+    vsBtc30dPct:(perf.change30dPct!=null&&btcPerf.change30dPct!=null)?+(perf.change30dPct-btcPerf.change30dPct).toFixed(2):null,
+    btcChange7dPct:btcPerf.change7dPct,btcChange30dPct:btcPerf.change30dPct,
+    regime:btcPerf.change30dPct>=10?'BTC uptrend (risk-on proxy)':btcPerf.change30dPct<=-10?'BTC downtrend (risk-off proxy)':'BTC sideways (neutral proxy)',
+  }:null;
+  const whale=whaleProxy(hourly);
+  const history=historyStats(daily);
+  // Evidence adjustments on top of the 16-signal base, each capped + explained
+  const adjustments=[];
+  let evidence=base.bullish;
+  const adjust=(pts,text)=>{evidence+=pts;adjustments.push({points:pts,text});};
+  if(relStrength&&relStrength.vsBtc30dPct!=null)
+    adjust(clamp(Math.round(relStrength.vsBtc30dPct/10),-5,5),
+      `Relative strength vs BTC 30d: ${relStrength.vsBtc30dPct>=0?'+':''}${relStrength.vsBtc30dPct}% (${relStrength.regime})`);
+  if(reg30)adjust(clamp(Math.round(reg30.slopePctPerDay*2),-5,5),
+    `30d log-price trend ${reg30.slopePctPerDay>=0?'+':''}${reg30.slopePctPerDay}%/day (R² ${reg30.r2})`);
+  if(vp)adjust(price>vp.pointOfControl?2:-2,
+    `Price ${vp.priceVsPocPct>=0?'+':''}${vp.priceVsPocPct}% vs volume point of control`);
+  if(whale&&whale.latestHourVsMedian>=3)
+    adjust(perf.change1dPct>=0?2:-2,
+      `Latest hourly volume ${whale.latestHourVsMedian}× median (whale-size proxy) with 1d move ${perf.change1dPct}%`);
+  evidence=Math.round(clamp(evidence,5,95));
+  // Launch date as astrological birth date: CoinGecko genesis_date first,
+  // then CoinGecko listing timestamp, then first fetched candle (proxy).
+  const launch=(fundamentals&&fundamentals.genesisDate)
+    ?{date:fundamentals.genesisDate+'T00:00:00Z',source:'CoinGecko genesis_date (date only, no launch time/location — Ascendant/houses unavailable)'}
+    :(fundamentals&&fundamentals.listingTimestamp)
+    ?{date:new Date(fundamentals.listingTimestamp*1000).toISOString(),source:'CoinGecko listing_timestamp (first listing tracked by CoinGecko, approximate launch proxy)'}
+    :history?{date:history.firstDataDate,source:'First available daily candle in fetched exchange history — approximate proxy, NOT a verified coin launch/genesis date'}
+    :null;
+  const astro=astroAnalysis(now,launch);
+  const combinedBullish=Math.round(clamp(evidence*0.9+astro.score.leanBullishPct*0.1,5,95));
+  const verdict=evidence>=62?'Bullish lean':evidence>=55?'Mildly bullish':evidence>45?'Neutral / range':evidence>38?'Mildly bearish':'Bearish lean';
+  const invalidation=base.nearestSupport?base.nearestSupport.price:price-base.atr*1.5;
+  const q=encodeURIComponent(symbol+' crypto');
+  return{
+    symbol,price,asOf:now.toISOString(),
+    verdict,
+    evidence:{bullishPct:evidence,bearishPct:100-evidence,
+      baseSignalBullishPct:base.bullish,adjustments,signals:base.signals,
+      timeframes:timeframes||null,
+      method:'16 technical signals (EMA, RSI, MACD, momentum, volume, Bollinger, funding, ADX, Stochastic, VWAP, OBV, Ichimoku, divergence, candlestick, S/R proximity) + capped adjustments for relative strength vs BTC, 30d trend regression, volume profile position and whale-size volume proxy'},
+    astro:{leanBullishPct:astro.score.leanBullishPct,leanBearishPct:astro.score.leanBearishPct,
+      weightInCombinedPct:10,...astro},
+    combined:{bullishPct:combinedBullish,bearishPct:100-combinedBullish,
+      formula:'90% evidence-based + 10% astrological lean (experimental). Prefer the evidence-based % — astrology has no scientific evidence for predicting markets.'},
+    ladderUp:base.ladderUp,ladderDown:base.ladderDown,
+    nearestSupport:base.nearestSupport,nearestResistance:base.nearestResistance,
+    invalidationLevel:invalidation,
+    invalidationNote:'A closed 4h candle below this level invalidates the bullish side of this read (nearest strong support, or price − 1.5 ATR if none)',
+    math:{fibonacci:fib,pivots:piv,regression30d:reg30,regression90d:reg90,
+      volatility:vol,volumeProfile:vp},
+    volumeTargets:volumeTargets(daily,price,meta),
+    market:{meta:meta||null,performance:perf,relativeStrength:relStrength,
+      whaleProxy:whale,openInterest:openInterest||null,
+      openInterestNote:openInterest?'Gate.io perpetual open interest proxy (total_size × quanto multiplier)':'Open interest unavailable for this coin from public data'},
+    fundamentals:fundamentals||null,
+    fundamentalsNote:fundamentals?'CoinGecko public data (free tier, may be delayed/rate-limited; symbol match chosen by highest market cap when several coins share a symbol)':'Fundamentals unavailable from free public data for this symbol — not invented',
+    history,
+    launchDateUsed:launch,upcomingDatesToWatch:[...(astro.upcomingTransitAspects90d||[]),...astro.upcomingEvents].sort((a,b)=>a.date.localeCompare(b.date)).slice(0,30),
+    news:{note:'No reliable free CORS-friendly news API without a key was verified, so no headlines are fabricated — use these search links',
+      links:[
+        {label:'Google News search',url:`https://news.google.com/search?q=${q}`},
+        {label:'CoinDesk search',url:`https://www.coindesk.com/search/?q=${encodeURIComponent(symbol)}`},
+        {label:'Cointelegraph search',url:`https://cointelegraph.com/search?query=${encodeURIComponent(symbol)}`},
+      ]},
+    risks:[
+      'Probabilities are indicator-based estimates, never a guarantee; crypto is volatile and can gap through levels.',
+      'Astrological lean is experimental/entertainment with no scientific evidence — it is capped at 10% of the combined view and shown separately.',
+      'Whale-size volume is a notional-volume proxy, not verified whale-wallet tracking.',
+      'First-data date and fetched-history high come from exchange candle history, not verified launch/ATH records.',
+    ],
+    disclaimer:'Analysis only, demo trading only, not financial advice. Astrology has no scientific evidence for predicting markets.',
+  };
+}
+
+// ---- Deep Direction data layer (browser version of server /api/deep) ----
+async function fundamentals(symbol){
+  try{return await cached('cg-'+symbol,300000,async()=>{
+    const rows=await getJSON(`https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&symbols=${symbol.toLowerCase()}&price_change_percentage=24h,7d,30d`);
+    if(!Array.isArray(rows)||!rows.length)return null;
+    const r=[...rows].sort((a,b)=>(b.market_cap||0)-(a.market_cap||0))[0];
+    let genesisDate=null,listingTimestamp=null;
+    try{const detail=await getJSON(`https://api.coingecko.com/api/v3/coins/${r.id}?localization=false&tickers=false&market_data=false&community_data=false&developer_data=false`);
+      genesisDate=detail.genesis_date||null;listingTimestamp=detail.listing_timestamp||null;}catch(e){}
+    return{source:'CoinGecko',id:r.id,name:r.name,genesisDate,listingTimestamp,marketCap:r.market_cap,marketCapRank:r.market_cap_rank,
+      fullyDilutedValuation:r.fully_diluted_valuation,circulatingSupply:r.circulating_supply,
+      totalSupply:r.total_supply,maxSupply:r.max_supply,ath:r.ath,athDate:r.ath_date,
+      athChangePct:r.ath_change_percentage,totalVolume24h:r.total_volume,
+      change7dPct:r.price_change_percentage_7d_in_currency,change30dPct:r.price_change_percentage_30d_in_currency};
+  });}catch(e){return null;}
+}
+async function openInterest(symbol){
+  try{const rows=await getJSON(`${GATE}/futures/usdt/tickers?contract=${symbol}_USDT`);
+    const t=Array.isArray(rows)?rows[0]:null;if(!t||!t.total_size)return null;
+    const contract=await getJSON(`${GATE}/futures/usdt/contracts/${symbol}_USDT`).catch(()=>null);
+    const mult=contract?+contract.quanto_multiplier:null;
+    return{contracts:+t.total_size,quantoMultiplier:mult,
+      coinAmount:mult?Math.round(+t.total_size*mult):null,
+      usdtApprox:(mult&&t.last)?Math.round(+t.total_size*mult*+t.last):null,
+      longUsers:contract?contract.long_users:null,shortUsers:contract?contract.short_users:null};
+  }catch(e){return null;}
+}
+async function resolveSymbol(raw){
+  const q=String(raw||'BTC').trim().toUpperCase().replace(/USDT$/,'').replace(/[^A-Z0-9 ]/g,'');
+  const coins=await allCoins().catch(()=>[]);
+  if(coins.some(c=>c.symbol===q))return{symbol:q,coins};
+  try{const found=await getJSON(`https://api.coingecko.com/api/v3/search?query=${encodeURIComponent(q)}`);
+    for(const c of(found.coins||[])){const sym=String(c.symbol||'').toUpperCase();
+      if(coins.some(x=>x.symbol===sym))return{symbol:sym,coins,resolvedFrom:q};}
+  }catch(e){}
+  const suggestions=coins.filter(c=>c.symbol.includes(q.replace(/ /g,''))).slice(0,8).map(c=>c.symbol);
+  throw new Error(`Coin "${q}" not found in Binance/Gate.io USDT listings.`+(suggestions.length?` Did you mean: ${suggestions.join(', ')}?`:''));
+}
+async function deepSymbol(rawSymbol){
+  const {symbol,coins:coinList,resolvedFrom}=await resolveSymbol(rawSymbol);
+  const meta=coinList.find(c=>c.symbol===symbol)||null;
+  const [main,daily,hourly,btcDaily,fund,oi]=await Promise.all([
+    candles(symbol,'4h',200),
+    candles(symbol,'1d',1000).catch(()=>candles(symbol,'1d',200)),
+    candles(symbol,'1h',100).catch(()=>null),
+    symbol==='BTC'?null:candles('BTC','1d',200).catch(()=>null),
+    fundamentals(symbol),openInterest(symbol)]);
+  const timeframes={};
+  await Promise.all(['15m','1h','4h','1d'].map(async t=>{try{
+    const d=t==='4h'?main:t==='1d'?{candles:daily.candles.slice(-200)}:await candles(symbol,t,150);
+    const r=analyzeCandles(d.candles,{funding:meta?meta.funding:null});
+    timeframes[t]={bullish:r.bullish,bearish:r.bearish,rsi:r.rsi};}catch(e){}}));
+  const result=deepAnalysis({symbol,meta,candles4h:main.candles,daily:daily.candles,
+    hourly:hourly?hourly.candles:null,btcDaily:btcDaily?btcDaily.candles:daily.candles,
+    timeframes,fundamentals:fund,openInterest:oi,now:new Date()});
+  return{...result,source:main.source,resolvedFrom:resolvedFrom||null};
+}
+
+// ---- UI ----
+const $=s=>document.querySelector(s);
+const fmt=n=>{if(n==null||!isFinite(n))return '—';const a=Math.abs(n);return a>=1000?Number(n).toLocaleString(undefined,{maximumFractionDigits:2}):a>=1?Number(n).toFixed(4):a>=0.01?Number(n).toFixed(6):Number(n).toPrecision(4);};
+const safeParse=(key,fallback)=>{try{const v=JSON.parse(localStorage.getItem(key)||'null');return v==null?fallback:v;}catch(e){return fallback;}};
+const validSym=s=>/^[A-Z0-9]{1,20}$/.test(s||'');
+const money=n=>n==null?'—':'$'+Number(n).toLocaleString(undefined,{maximumFractionDigits:0});
+const money2=n=>n==null?'—':'$'+Number(n).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+/* Static GitHub Pages version: all data fetched in-browser, analysis runs locally. */
+
+// Tabs
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));
+  ['analyzer','levels','scan','revival','deep','liquidation','coins'].forEach(t=>$('#tab-'+t).hidden=t!==b.dataset.tab);
+  if(b.dataset.tab==='levels')loadLevels();if(b.dataset.tab==='scan')loadScan();if(b.dataset.tab==='revival')loadRevival(false);if(b.dataset.tab==='coins')loadCoins();});
+
+// Analyzer
+let recent=safeParse('recent',['BTC']);if(!Array.isArray(recent))recent=['BTC'];
+function renderRecent(){$('#recent').innerHTML=recent.map(s=>`<button class="chip" onclick="analyze('${esc(s)}')">${esc(s)}</button>`).join('');}
+async function runAnalyze(sym){
+  sym=(sym||$('#symbol').value).trim().toUpperCase().replace(/USDT$/,'');$('#symbol').value=sym;
+  $('#result').textContent='Analyzing '+sym+'…';
+  try{const d=await analyzeSymbol(sym,$('#tf').value);
+    recent=[sym,...recent.filter(x=>x!==sym)].slice(0,10);localStorage.setItem('recent',JSON.stringify(recent));renderRecent();
+    const m=d.meta||{};
+    const ladder=(rows,cls)=>rows.map(r=>`<tr><td>${fmt(r.price)}</td><td class="${cls}">${r.chance}%</td><td>${r.touches?r.touches+' touches':'ATR step'}</td></tr>`).join('');
+    $('#result').innerHTML=`
+    <h2>${esc(d.symbol)}/USDT — ${fmt(d.price)} <span class="badge">${esc(d.source)}</span></h2>
+    <div class="bar"><div class="bull" style="width:${d.bullish}%">Bullish ${d.bullish}%</div><div class="bear" style="width:${d.bearish}%">Bearish ${d.bearish}%</div></div>
+    <p>24h change: <b class="${m.change24h>=0?'pos':'neg'}">${m.change24h==null?'—':m.change24h.toFixed(2)+'%'}</b> ·
+    USDT volume (money): <b>${money(m.usdtVolume)}</b> · Coin volume: <b>${m.coinVolume==null?'—':Number(m.coinVolume).toLocaleString(undefined,{maximumFractionDigits:0})} ${esc(d.symbol)}</b> ·
+    Funding: <b>${d.funding==null?'—':(d.funding*100).toFixed(4)+'%'}</b></p>
+    <p>RSI ${d.rsi.toFixed(1)} · ADX ${d.adx.toFixed(1)} · Stochastic ${d.stochK.toFixed(1)} · VWAP distance ${d.vwapDistPct.toFixed(2)}% ·
+    Timeframes: ${Object.entries(d.timeframes).map(([t,v])=>`${t} ${v.bullish}% bullish`).join(' · ')}</p>
+    <div class="grid"><div><h3>Bullish ladder — chance of reaching</h3><table><tr><th>Price</th><th>Chance</th><th>Basis</th></tr>${ladder(d.ladderUp,'pos')}</table></div>
+    <div><h3>Bearish ladder — chance of reaching</h3><table><tr><th>Price</th><th>Chance</th><th>Basis</th></tr>${ladder(d.ladderDown,'neg')}</table></div></div>
+    <h3>Signals (${d.signals.length})</h3><table><tr><th>Signal</th><th>Lean</th><th>Detail</th></tr>
+    ${d.signals.map(s=>`<tr><td>${esc(s.name)}</td><td class="${s.vote>0.1?'pos':s.vote<-0.1?'neg':''}">${s.vote>0.1?'Bullish':s.vote<-0.1?'Bearish':'Neutral'}</td><td>${esc(s.detail)}</td></tr>`).join('')}</table>
+    <p class="sub">${esc(d.disclaimer)}</p>`;
+  }catch(e){$('#result').textContent='Error: '+e.message;}
+}
+$('#analyze-form').onsubmit=e=>{e.preventDefault();runAnalyze();};
+$('#tf').onchange=()=>runAnalyze();
+
+// Watchlist + breakout alerts feed (saved in your browser)
+let watch=safeParse('watchlist',[]);if(!Array.isArray(watch))watch=[];
+let alerts=safeParse('alerts',[]);if(!Array.isArray(alerts))alerts=[];
+function saveWatch(){localStorage.setItem('watchlist',JSON.stringify(watch));renderWatch();}
+function renderWatch(){$('#watchlist').innerHTML=watch.length?watch.map(s=>`<span class="chip" onclick="analyze('${esc(s)}')">${esc(s)}</span><button onclick="removeWatch('${esc(s)}')">×</button>`).join(' '):'No coins yet — add one from the Analyzer tab.';
+  $('#alerts').innerHTML=alerts.length?alerts.slice(0,20).map(a=>`<div class="card"><b>${esc(a.symbol)}</b> broke ${esc(a.kind)} at ${fmt(a.levelPrice)} — volume ${a.volumeMultiple}× average (${a.volumeConfirmed?'confirmed':'low / unconfirmed'}), ${a.touches} touches. <span class="sub">${esc(a.time)}</span></div>`).join(''):'No breakout alerts yet. Open Level Watch or press Refresh — new confirmed breaks of watchlist and most-traded coins are saved here.';}
+window.analyze=sym=>{document.querySelector('[data-tab=analyzer]').click();runAnalyze(sym);};
+window.removeWatch=s=>{watch=watch.filter(x=>x!==s);saveWatch();};
+$('#watch-add').onclick=()=>{const s=$('#symbol').value.toUpperCase().replace(/USDT$/,'');if(s&&!watch.includes(s))watch.push(s);saveWatch();alert(s+' added to watchlist');};
+
+// Level Watch
+async function loadLevels(){$('#levels').textContent='Scanning…';
+  try{const d=await levelWatch();
+    // save new breaks to the alerts feed
+    let changed=false;
+    for(const item of d.justBroke){const key=item.symbol+item.state.kind+item.state.levelPrice;
+      if(!alerts.some(a=>a.key===key)){alerts.unshift({key,symbol:item.symbol,kind:item.state.levelType,levelPrice:item.state.levelPrice,
+        volumeMultiple:item.state.volumeMultiple,volumeConfirmed:item.state.volumeConfirmed,touches:item.state.touches,time:new Date().toLocaleString()});changed=true;}}
+    if(changed)localStorage.setItem('alerts',JSON.stringify(alerts.slice(0,100)));
+    renderWatch();
+    const table=(title,rows)=>`<h3>${title} (${rows.length})</h3>`+(rows.length?`<table><tr><th>Coin</th><th>Price</th><th>Level</th><th>Distance</th><th>Volume</th><th>Bullish</th><th>RSI</th></tr>
+      ${rows.map(r=>`<tr><td><a href="#" onclick="analyze('${esc(r.symbol)}');return false">${esc(r.symbol)}</a></td><td>${fmt(r.price)}</td>
+      <td>${r.state.levelType} ${fmt(r.state.levelPrice)} (${r.state.touches} touches)</td><td>${r.state.distanceAtr} ATR</td>
+      <td>${r.state.volumeMultiple}× ${r.state.volumeConfirmed?'<span class="pos">confirmed</span>':'<span class="neg">low</span>'}</td>
+      <td>${r.bullish}%</td><td>${r.rsi.toFixed(0)}</td></tr>`).join('')}</table>`:'<p>None right now.</p>');
+    $('#levels').innerHTML=`<p class="sub">${esc(d.rules)} Scanned ${d.scanned} coins.</p>`+
+      table('Just broke strong support / resistance',d.justBroke)+table('Retesting a broken level',d.retesting)+table('Near a strong level',d.nearLevel);
+  }catch(e){$('#levels').textContent='Error: '+e.message;}}
+$('#levels-refresh').onclick=loadLevels;
+
+// Market Scan
+async function loadScan(){$('#scan').textContent='Scanning…';
+  try{const d=await marketScanCached();
+    const table=(title,rows)=>`<h3>${title} (${rows.length})</h3>`+(rows.length?`<table><tr><th>Coin</th><th>Price</th><th>24h</th><th>Bullish</th><th>RSI</th><th>Funding</th><th>Reasons</th></tr>
+      ${rows.map(r=>`<tr><td><a href="#" onclick="analyze('${esc(r.symbol)}');return false">${esc(r.symbol)}</a></td><td>${fmt(r.price)}</td>
+      <td class="${r.change24h>=0?'pos':'neg'}">${r.change24h.toFixed(2)}%</td><td>${r.bullish}%</td><td>${r.rsi.toFixed(0)}</td>
+      <td>${r.funding==null?'—':(r.funding*100).toFixed(4)+'%'}</td><td>${r.reasons.map(esc).join('<br>')}</td></tr>`).join('')}</table>`:'<p>None right now.</p>');
+    $('#scan').innerHTML=`<p class="sub">${esc(d.note)} Scanned ${d.scanned} coins.</p><div class="grid"><div>${table('Buying candidates',d.buying)}</div><div>${table('Selling pressure / overbought',d.selling)}</div></div>`;
+  }catch(e){$('#scan').textContent='Error: '+e.message;}}
+$('#scan-refresh').onclick=loadScan;
+
+// All Coins
+let coins=[];
+async function loadCoins(){if(coins.length)return renderCoins();$('#coins').textContent='Loading coins…';
+  try{const d=await coinsData();coins=d.coins;$('#coins-note').textContent=`${coins.length} coins. ${d.note}`;renderCoins();}
+  catch(e){$('#coins').textContent='Error: '+e.message;}}
+function renderCoins(){const q=$('#coin-search').value.toUpperCase();
+  const matched=coins.filter(c=>c.symbol.includes(q));const rows=matched.slice(0,300);
+  $('#coins').innerHTML=`<p class="sub">Showing ${rows.length} of ${matched.length} matching coins (sorted by 24h USDT volume).</p><table><tr><th>Coin</th><th>Price</th><th>24h</th><th>USDT volume</th><th>Coin volume</th><th>Markets</th></tr>
+  ${rows.map(c=>`<tr><td><a href="#" onclick="analyze('${esc(c.symbol)}');return false">${esc(c.symbol)}</a></td><td>${fmt(c.price)}</td>
+  <td class="${c.change24h>=0?'pos':'neg'}">${c.change24h==null?'—':c.change24h.toFixed(2)+'%'}</td><td>${money(c.usdtVolume)}</td>
+  <td>${c.coinVolume==null?'—':Number(c.coinVolume).toLocaleString(undefined,{maximumFractionDigits:0})}</td>
+  <td>${c.perp?'<span class="badge">PERP</span>':''} ${c.spot?'<span class="badge">SPOT</span>':''}</td></tr>`).join('')}</table>`;}
+$('#coin-search').oninput=renderCoins;
+
+
+// Deep Direction — evidence-based math + separate experimental astro lean
+let lastDeepText='';
+function bodyTable(title,bodies){
+  if(!bodies||!bodies.length)return '';
+  return `<h4>${title}</h4><table><tr><th>Body</th><th>Longitude</th><th>Sign</th><th>Element</th><th>Motion</th></tr>
+  ${bodies.map(b=>`<tr><td>${esc(b.name)}</td><td>${b.longitude}°</td><td>${esc(b.sign)} ${b.degreeInSign}°</td><td>${esc(b.element)}</td><td>${b.retrograde?'<b>Retrograde</b>':b.motionDegPerDay!=null?b.motionDegPerDay+'°/day':'—'}</td></tr>`).join('')}</table>`;
+}
+function aspectList(title,rows){
+  if(!rows||!rows.length)return `<h4>${title}</h4><p>None within orb.</p>`;
+  return `<h4>${title} (${rows.length})</h4><table><tr><th>Aspect</th><th>Separation</th><th>Orb</th></tr>
+  ${rows.map(a=>`<tr><td>${esc(a.a)} ${esc(a.symbol)} ${esc(a.b)} (${esc(a.aspect)})</td><td>${a.separationDeg}°</td><td>${a.orbDeg}°</td></tr>`).join('')}</table>`;
+}
+function renderDeep(d){
+  const e=d.evidence,a=d.astro,m=d.math,mk=d.market,f=d.fundamentals;
+  const ladder=(rows,cls)=>rows.map(r=>`<tr><td>${fmt(r.price)}</td><td class="${cls}">${r.chance}%</td><td>${r.touches?r.touches+' touches':'ATR step'}</td></tr>`).join('');
+  const bar=(label,bull)=>`<p><b>${label}</b></p><div class="bar"><div class="bull" style="width:${bull}%">Bullish ${bull}%</div><div class="bear" style="width:${100-bull}%">Bearish ${100-bull}%</div></div>`;
+  lastDeepText=`${d.symbol}/USDT Deep Direction — ${d.verdict}. Price ${fmt(d.price)}. Evidence-based: Bullish ${e.bullishPct}% / Bearish ${e.bearishPct}%. Astrological lean (experimental, separate): Bullish ${a.leanBullishPct}%. Combined (90% evidence + 10% astro): Bullish ${d.combined.bullishPct}%. Invalidation: ${fmt(d.invalidationLevel)}. Analysis only, not financial advice. Astrology has no scientific evidence for predicting markets.`;
+  $('#deep-result').innerHTML=`
+  <h2>${esc(d.symbol)}/USDT — ${fmt(d.price)} <span class="badge">${esc(d.source||'live data')}</span></h2>
+  <h3>Direction verdict: ${esc(d.verdict)}</h3>
+  ${bar('Evidence-based probability (technical + volume + funding + market context)',e.bullishPct)}
+  ${bar('Combined view — 90% evidence + 10% astrological lean (experimental)',d.combined.bullishPct)}
+  <p class="sub">${esc(d.combined.formula)}</p>
+  <p>Invalidation level: <b>${fmt(d.invalidationLevel)}</b> — ${esc(d.invalidationNote)}</p>
+  <button type="button" id="deep-copy">Copy result summary</button>
+  <button type="button" id="deep-share">Share result</button>
+  <div class="grid"><div><h3>Bullish ladder — chance of reaching</h3><table><tr><th>Price</th><th>Chance</th><th>Basis</th></tr>${ladder(d.ladderUp,'pos')}</table></div>
+  <div><h3>Bearish ladder — chance of reaching</h3><table><tr><th>Price</th><th>Chance</th><th>Basis</th></tr>${ladder(d.ladderDown,'neg')}</table></div></div>
+
+  ${volumeTargetsHtml(d)}
+
+  <h3>Mathematical / technical calculations</h3>
+  <p class="sub">${esc(e.method)}</p>
+  <p>Base 16-signal bullish: <b>${e.baseSignalBullishPct}%</b> · Timeframes: ${e.timeframes?Object.entries(e.timeframes).map(([t,v])=>`${t} ${v.bullish}% bullish`).join(' · '):'—'}</p>
+  <table><tr><th>Adjustment</th><th>Points</th><th>Reason</th></tr>
+  ${e.adjustments.map(x=>`<tr><td>Evidence adjustment</td><td>${x.points>=0?'+':''}${x.points}</td><td>${esc(x.text)}</td></tr>`).join('')||'<tr><td colspan="3">None</td></tr>'}</table>
+  <table><tr><th>Signal</th><th>Lean</th><th>Detail</th></tr>
+  ${e.signals.map(s=>`<tr><td>${esc(s.name)}</td><td class="${s.vote>0.1?'pos':s.vote<-0.1?'neg':''}">${s.vote>0.1?'Bullish':s.vote<-0.1?'Bearish':'Neutral'}</td><td>${esc(s.detail)}</td></tr>`).join('')}</table>
+  <div class="grid">
+  <div><h4>Fibonacci (90d swing ${fmt(m.fibonacci.swingLow)} → ${fmt(m.fibonacci.swingHigh)}, ${m.fibonacci.uptrend?'low first':'high first'})</h4>
+  <table><tr><th>Retracement</th><th>Price</th></tr>${m.fibonacci.retracements.map(r=>`<tr><td>${r.ratio}</td><td>${fmt(r.price)}</td></tr>`).join('')}</table>
+  <table><tr><th>Extension</th><th>Price</th></tr>${m.fibonacci.extensions.map(r=>`<tr><td>${r.ratio}</td><td>${fmt(r.price)}</td></tr>`).join('')}</table></div>
+  <div><h4>Pivot points (previous daily candle)</h4>
+  ${m.pivots?`<table><tr><th>Level</th><th>Price</th></tr>${[['R3',m.pivots.r3],['R2',m.pivots.r2],['R1',m.pivots.r1],['Pivot',m.pivots.pivot],['S1',m.pivots.s1],['S2',m.pivots.s2],['S3',m.pivots.s3]].map(([k,v])=>`<tr><td>${k}</td><td>${fmt(v)}</td></tr>`).join('')}</table>`:'<p>Unavailable.</p>'}</div></div>
+  <p>Trend regression 30d: <b>${m.regression30d?m.regression30d.slopePctPerDay+'%/day, R² '+m.regression30d.r2+', 7d trend-line '+fmt(m.regression30d.projected7d)+', 30d trend-line '+fmt(m.regression30d.projected30d):'—'}</b><br>
+  Trend regression 90d: <b>${m.regression90d?m.regression90d.slopePctPerDay+'%/day, R² '+m.regression90d.r2:'—'}</b> <span class="sub">(extrapolation, not a forecast guarantee)</span></p>
+  <p>Volatility: ATR(4h) <b>${fmt(m.volatility.atr4h)}</b> (${m.volatility.atrPctOfPrice}% of price) · Realized vol 30d annualized <b>${m.volatility.realizedVol30dAnnualizedPct}%</b> · Daily move std <b>${m.volatility.dailyMoveStdPct}%</b></p>
+  ${m.volumeProfile?`<p>Volume profile (90d): point of control <b>${fmt(m.volumeProfile.pointOfControl)}</b>, value area <b>${fmt(m.volumeProfile.valueAreaLow)} – ${fmt(m.volumeProfile.valueAreaHigh)}</b>, price vs POC ${m.volumeProfile.priceVsPocPct}%</p>`:''}
+
+  <h3>Market, volume, whales, fundamentals</h3>
+  <p>Performance: 1d ${mk.performance.change1dPct}% · 7d ${mk.performance.change7dPct}% · 30d ${mk.performance.change30dPct}% · 90d ${mk.performance.change90dPct}%</p>
+  ${mk.relativeStrength?`<p>Relative strength vs BTC: 7d ${mk.relativeStrength.vsBtc7dPct}% · 30d ${mk.relativeStrength.vsBtc30dPct}% · ${esc(mk.relativeStrength.regime)}</p>`:''}
+  <p>24h USDT volume: <b>${money(mk.meta?mk.meta.usdtVolume:null)}</b> · Coin volume: <b>${mk.meta&&mk.meta.coinVolume!=null?Number(mk.meta.coinVolume).toLocaleString(undefined,{maximumFractionDigits:0}):'—'} ${esc(d.symbol)}</b> · Funding: <b>${mk.meta&&mk.meta.funding!=null?(mk.meta.funding*100).toFixed(4)+'%':'—'}</b></p>
+  ${mk.whaleProxy?`<p>Whale-size volume proxy: largest hourly candle ${money(mk.whaleProxy.largestHourlyUsdt)} (${mk.whaleProxy.largestVsMedian}× median hour), latest hour ${mk.whaleProxy.latestHourVsMedian}× median. <span class="sub">${esc(mk.whaleProxy.note)}</span></p>`:''}
+  <p>Open interest: ${mk.openInterest?`<b>${mk.openInterest.coinAmount!=null?Number(mk.openInterest.coinAmount).toLocaleString()+' '+esc(d.symbol):'—'}</b> (~${money(mk.openInterest.usdtApprox)})`:'unavailable'} <span class="sub">${esc(mk.openInterestNote)}</span></p>
+  ${f?`<p>Fundamentals (${esc(f.source)}): ${esc(f.name||d.symbol)} · Market cap <b>${money(f.marketCap)}</b> (rank ${f.marketCapRank??'—'}) · FDV ${money(f.fullyDilutedValuation)} · Circulating supply ${f.circulatingSupply!=null?Number(f.circulatingSupply).toLocaleString(undefined,{maximumFractionDigits:0}):'—'} · Total ${f.totalSupply!=null?Number(f.totalSupply).toLocaleString(undefined,{maximumFractionDigits:0}):'—'} · Max ${f.maxSupply!=null?Number(f.maxSupply).toLocaleString(undefined,{maximumFractionDigits:0}):'—'} · CoinGecko ATH ${fmt(f.ath)} (${f.athChangePct!=null?Number(f.athChangePct).toFixed(1)+'% from ATH':'—'})</p>`
+     :`<p>Fundamentals: unavailable from free public data for this symbol — not invented.</p>`}
+  <p class="sub">${esc(d.fundamentalsNote)}</p>
+  ${d.history?`<p>History: first fetched daily candle ${esc(d.history.firstDataDate.slice(0,10))} (${d.history.candlesFetched} candles), fetched-history high ${fmt(d.history.fetchedHistoryHigh)}, drawdown ${d.history.drawdownFromFetchedHighPct}%. <span class="sub">${esc(d.history.note)}</span></p>`:''}
+  <h4>Market news (links — no fabricated headlines)</h4>
+  <p class="sub">${esc(d.news.note)}</p>
+  <p>${d.news.links.map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)}</a>`).join(' · ')}</p>
+
+  <div class="astro-box">
+  <h3>Astrological calculations — experimental / entertainment only</h3>
+  <p><b>Astrology has no scientific evidence for predicting markets.</b> This lean is shown separately and capped at 10% of the combined view. It does not guarantee success.</p>
+  ${bar('Astrological lean (separate, experimental)',a.leanBullishPct)}
+  <p class="sub">${esc(a.score.method)} ${esc(a.accuracyNote)}</p>
+  <table><tr><th>Points</th><th>Astro reason</th></tr>
+  ${a.score.reasons.map(r=>`<tr><td>${r.points>=0?'+':''}${r.points}</td><td>${esc(r.text)}</td></tr>`).join('')}</table>
+  <p>Moon phase now: <b>${esc(a.moonPhase.phaseName)}</b>, ${a.moonPhase.illuminationPct}% illuminated, age ${a.moonPhase.ageDays} days, ${a.moonPhase.waxing?'waxing':'waning'}.</p>
+  ${bodyTable('Current planetary positions (approximate, tropical zodiac)',a.bodies)}
+  ${aspectList('Current major aspects',a.aspects)}
+  ${a.natal?`<h4>Launch / birth chart parameters</h4>
+  <p>Launch date used: <b>${esc(a.natal.date.slice(0,10))}</b><br><span class="sub">Source: ${esc(a.natal.basis)}</span></p>
+  <p>Moon phase at launch: <b>${esc(a.natal.moonPhaseAtLaunch.phaseName)}</b>, ${a.natal.moonPhaseAtLaunch.illuminationPct}% illuminated.</p>
+  <p class="sub">${esc(a.natal.ascendantAndHouses)}</p>
+  ${bodyTable('Natal positions at launch date (approximate)',a.natal.bodies)}
+  ${aspectList('Natal aspects',a.natal.natalAspects)}
+  ${aspectList('Current transits aspecting natal positions',a.transitAspects)}
+  ${a.planetaryCycles?`<h4>Planetary cycles since launch</h4>
+  <p>Age: <b>${a.planetaryCycles.ageYears} years</b> (${a.planetaryCycles.ageDays} days) · Next solar return (launch anniversary) approx: <b>${esc(a.planetaryCycles.nextSolarReturnApprox.slice(0,10))}</b></p>
+  <table><tr><th>Planet cycle</th><th>Period</th><th>Returns completed</th><th>Cycle position</th><th>Next return approx</th></tr>
+  ${a.planetaryCycles.cycles.map(c=>`<tr><td>${esc(c.planet)}</td><td>${c.periodYears} years</td><td>${c.returnsCompleted}</td><td>${c.cycleFractionPct}%</td><td>${esc(c.nextReturnApprox.slice(0,10))}</td></tr>`).join('')}</table>`:''}
+  `:'<p>No launch/first-data date available, so no natal chart was invented.</p>'}
+  <h4>Upcoming dates to watch (next 30–90 days, approximate)</h4>
+  <table><tr><th>Date</th><th>Event</th><th>Kind</th></tr>
+  ${d.upcomingDatesToWatch.map(ev=>`<tr><td>${esc(ev.date.slice(0,10))}</td><td>${esc(ev.event)}</td><td>${esc(ev.kind)}</td></tr>`).join('')}</table>
+  </div>
+
+  <h3>Risks</h3><ul>${d.risks.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>
+  <p class="sub">${esc(d.disclaimer)}</p>`;
+  const copyBtn=$('#deep-copy');
+  if(copyBtn)copyBtn.onclick=async()=>{
+    try{await navigator.clipboard.writeText(lastDeepText);copyBtn.textContent='Copied ✅';}
+    catch(e){const ta=document.createElement('textarea');ta.value=lastDeepText;document.body.appendChild(ta);ta.select();
+      try{document.execCommand('copy');copyBtn.textContent='Copied ✅';}catch(e2){copyBtn.textContent='Copy failed — select the text manually';}
+      ta.remove();}
+  };
+  const shareBtn=$('#deep-share');
+  if(shareBtn)shareBtn.onclick=async()=>{
+    if(navigator.share){try{await navigator.share({title:d.symbol+' Deep Direction',text:lastDeepText,url:location.href});}catch(e){}}
+    else if(copyBtn)copyBtn.click();
+  };
+}
+
+async function loadDeep(){
+  const q=$('#deep-symbol').value.trim()||'BTC';
+  $('#deep-result').textContent='Deep analyzing '+q+' — math, fundamentals, launch chart and transits…';
+  try{const d=await deepSymbol(q);$('#deep-symbol').value=d.symbol;renderDeep(d);}
+  catch(e){$('#deep-result').textContent='Error: '+e.message;}
+}
+$('#deep-form').onsubmit=e=>{e.preventDefault();loadDeep();};
+$('#deep-symbol').addEventListener('focus',async()=>{
+  if(coins.length)return;
+  try{const d=await coinsData();coins=d.coins;
+    $('#coin-suggestions').innerHTML=coins.slice(0,500).map(c=>`<option value="${esc(c.symbol)}">`).join('');}catch(e){}
+});
+window.deepAnalyze=sym=>{document.querySelector('[data-tab=deep]').click();$('#deep-symbol').value=sym;loadDeep();};
+
+// Dead Coin Revival / Top Gainers + browser notifications + PWA install
+function revivalTable(title,rows,full){
+  if(!rows.length)return `<h3>${title} (0)</h3><p>None right now.</p>`;
+  return `<h3>${title} (${rows.length})</h3><table class="revival"><tr><th>Coin</th><th>Price</th><th>24h</th><th>Volume (USDT / coin)</th><th>Volume surge</th><th>Recent high</th>${full?'<th>Revival score</th><th>Reasons</th>':''}</tr>
+  ${rows.map(r=>`<tr><td><a href="#" onclick="analyze('${esc(r.symbol)}');return false">${esc(r.symbol)}</a> ${r.perp?'<span class="badge">PERP</span>':''} ${r.spot?'<span class="badge">SPOT</span>':''}<br><span class="sub">gainer #${r.gainRank??'—'}</span></td>
+  <td>${fmt(r.price)}</td><td class="${r.change24h>=0?'pos':'neg'}">${r.change24h==null?'—':'+'+r.change24h.toFixed(2)+'%'}</td>
+  <td>${money(r.usdtVolume)}<br><span class="sub">${r.coinVolume==null?'—':Number(r.coinVolume).toLocaleString(undefined,{maximumFractionDigits:0})} ${r.symbol}</span></td>
+  <td>${r.volumeMultiple==null?'—':'<b>'+r.volumeMultiple+'×</b> prior avg'}${full&&r.priorAvgDailyVolume!=null?`<br><span class="sub">was ~${money(r.priorAvgDailyVolume)}/day</span>`:''}</td>
+  <td>${r.isNewRecentHigh?'<span class="pos"><b>New recent high</b></span>':r.distanceToRecentHighPct==null?'—':Math.abs(r.distanceToRecentHighPct).toFixed(1)+'% below recent high'}</td>
+  ${full?`<td><span class="score ${r.revivalScore>=60?'hot':''}">${r.revivalScore}/100</span></td><td>${(r.reasons||[]).map(esc).join('<br>')}</td>`:''}</tr>`).join('')}</table>`;
+}
+function earlyTable(rows){
+  if(!rows||!rows.length)return `<h3>Early activity — dead coins waking up (0)</h3><p>None right now. Quiet coins are checked automatically every 10 minutes while this page/app is open.</p>`;
+  return `<h3>Early activity — dead coins waking up (${rows.length})</h3>
+  <p class="sub">First 15m volume/activity in dead or quiet coins, before the top gainers page. Whale-size = one 15m candle with whale-size notional vs the coin's quiet average (volume proxy only, not verified whale-wallet tracking).</p>
+  <table class="revival"><tr><th>Coin</th><th>Stage</th><th>Price</th><th>Move so far</th><th>15m volume spike</th><th>Volume (USDT / coin)</th><th>Early score</th><th>Reasons</th></tr>
+  ${rows.map(r=>`<tr><td><a href="#" onclick="analyze('${esc(r.symbol)}');return false">${esc(r.symbol)}</a> ${r.perp?'<span class="badge">PERP</span>':''} ${r.spot?'<span class="badge">SPOT</span>':''}${r.whaleSize?'<br><span class="badge">WHALE-SIZE VOLUME</span>':''}</td>
+  <td><b>${esc(r.stage)}</b></td><td>${fmt(r.price)}</td>
+  <td class="${r.change24h>=0?'pos':'neg'}">${r.change24h==null?'—':(r.change24h>=0?'+':'')+r.change24h.toFixed(2)+'%'} 24h<br><span class="sub">${r.move1hPct>=0?'+':''}${r.move1hPct}% last hour</span></td>
+  <td><b>${r.spikeMultiple}×</b> quiet 15m avg<br><span class="sub">peak candle ${money(r.peakCandleUsdt)} · was ~${money(r.quietBaseline15mUsdt)}/15m (~${money(r.priorDailyEstUsdt)}/day)</span></td>
+  <td>${money(r.usdtVolume)}<br><span class="sub">${r.coinVolume==null?'—':Number(r.coinVolume).toLocaleString(undefined,{maximumFractionDigits:0})} ${r.symbol}</span></td>
+  <td><span class="score ${r.earlyScore>=55?'hot':''}">${r.earlyScore}/100</span></td>
+  <td>${(r.reasons||[]).map(esc).join('<br>')}</td></tr>`).join('')}</table>`;
+}
+function renderRevival(d){
+  $('#revival').innerHTML=`<p class="sub">${esc(d.rules)} Early-scanned ${d.earlyScanned??'—'} quiet coins and ${d.scanned} revival candidates from ${d.listed} listed. ${esc(d.note||'')}</p>`+
+    earlyTable(d.early)+
+    revivalTable('Dead coin revival — quiet coins suddenly getting volume + hype',d.revival,true)+
+    revivalTable('Top gainers (24h)',d.topGainers,false);
+}
+let revivalBusy=false;
+async function loadRevival(notify){
+  if(revivalBusy)return; revivalBusy=true;
+  if(!notify)$('#revival').textContent='Scanning dead/quiet coins for first 15m volume/activity…';
+  try{const d=await revivalScan(); lastRevivalCheck=Date.now(); renderRevival(d); await checkNewCoinAlerts(d);}
+  catch(e){if(!notify)$('#revival').textContent='Error: '+e.message;}
+  revivalBusy=false;
+}
+$('#revival-refresh').onclick=()=>loadRevival(true); // manual refresh also notifies on new coins
+
+// Browser notifications. IMPORTANT Android Chrome fix: `new Notification()`
+// throws "Illegal constructor. Use ServiceWorkerRegistration.showNotification()
+// instead" on Android, so notifications MUST be shown through the service
+// worker registration or they never reach the notification bar. Honest limit:
+// these fire while the page/app is open or installed and running. A static
+// site has no push server, so fully-closed alerts are not possible alone.
+let lastNotifyEvent='';
+function setNotifyEvent(msg){lastNotifyEvent=msg;notifyStatus();}
+function notifyStatus(){
+  const el=$('#notify-status'); if(!el)return;
+  const btn=$('#notify-enable'); const testBtn=$('#notify-test');
+  if(!('Notification' in window)){el.textContent='Browser notifications are not supported in this browser.';if(btn)btn.disabled=true;if(testBtn)testBtn.hidden=true;return;}
+  // One-time permission: once granted it is remembered by the browser (and
+  // mirrored in localStorage) — we never ask again on later visits/alerts.
+  if(Notification.permission==='granted'){try{localStorage.setItem('notifyEnabled','1');}catch(e){}
+    if(btn){btn.textContent='Browser alerts ON';btn.disabled=true;}
+    if(testBtn)testBtn.hidden=false;}
+  else{if(btn){btn.textContent='Enable browser alerts';btn.disabled=false;}
+    if(testBtn)testBtn.hidden=true;}
+  const base=Notification.permission==='granted'
+    ?'Browser alerts are ON (permission granted once — you will not be asked again). Automatic check every 10 minutes while the app/page is open or installed and running; a notification is sent when a NEW coin enters the Early activity or Dead coin revival list, or the Top gainers top 10. Use "Send test notification" to verify alerts reach your notification bar. No alerts can be sent when fully closed (no push server; Chrome may also limit periodic background sync).'
+    :Notification.permission==='denied'
+    ?'Browser alerts are blocked. In Chrome: tap the lock/site icon in the address bar (or ⋮ menu → Settings → Site settings → Notifications), allow notifications for this site, then press Enable browser alerts again and use Send test notification to verify.'
+    :'Press Enable browser alerts to allow Chrome/browser notifications. You will immediately get a confirmation test notification, then automatic checks every 10 minutes notify you when new early/revival/gainer coins appear, while the app/page is open or installed and running. They cannot be sent when fully closed (no push server).';
+  el.textContent=lastNotifyEvent?base+' '+lastNotifyEvent:base;
+}
+async function ensureSwRegistration(){
+  if(!('serviceWorker' in navigator))return null;
+  let reg=await navigator.serviceWorker.getRegistration();
+  if(!reg)reg=await navigator.serviceWorker.register('sw.js');
+  // serviceWorker.ready only resolves once a worker is active; race it so a
+  // broken registration cannot hang notification delivery forever.
+  const ready=await Promise.race([navigator.serviceWorker.ready,
+    new Promise(res=>setTimeout(()=>res(null),4000))]);
+  return ready||reg;
+}
+async function showBrowserNotification(title,body,tag){
+  if(!('Notification' in window)){setNotifyEvent('Notification failed: not supported in this browser.');return false;}
+  if(Notification.permission!=='granted'){setNotifyEvent('Notification not sent: permission is '+Notification.permission+'. Allow notifications for this site in Chrome site settings.');return false;}
+  const options={body,icon:'icons/icon.svg',badge:'icons/icon.svg',tag:tag||'crypto-analyzer',
+    renotify:true,vibrate:[200,100,200],timestamp:Date.now(),data:{url:location.href}};
+  try{
+    const reg=await ensureSwRegistration();
+    if(reg&&reg.showNotification){await reg.showNotification(title,options);return true;}
+    throw new Error('no service worker registration');
+  }catch(e){
+    console.error('Service-worker notification failed, trying page Notification:',e);
+    try{new Notification(title,options);return true;}
+    catch(e2){
+      console.error('Notification failed:',e2);
+      setNotifyEvent('Notification FAILED to show ('+(e2&&e2.message?e2.message:e2)+'). Check Chrome site settings → Notifications = Allow for this site, and that notifications are not silenced for Chrome in Android settings.');
+      return false;
+    }
+  }
+}
+async function sendTestNotification(){
+  const ok=await showBrowserNotification('Crypto Analyzer alerts are working ✅',
+    'Test notification: early dead-coin, revival and top-gainer alerts will appear here in your notification bar. Automatic check every 10 minutes while the app is open/installed.',
+    'crypto-analyzer-test');
+  setNotifyEvent(ok?'Test notification sent at '+new Date().toLocaleTimeString()+' — check your notification bar. If nothing appeared, allow notifications for this site in Chrome site settings and check Android notification settings for Chrome.'
+    :'Test notification could not be shown — see the error above.');
+  return ok;
+}
+// NOTIFY-SELECT-START (pure logic, no DOM — unit-tested in Node)
+// Decide which coins are NEW in Early / Revival / Top-gainers-top-10 vs the
+// previous check. prevSeen=null means first-ever load: seed silently.
+// Overflow beyond maxAlerts stays unseen so it can notify on the next check.
+function selectNewCoinAlerts(prevSeen,lists,notified,now,maxAlerts){
+  const cats=[['early',lists.early||[]],['revival',lists.revival||[]],
+    ['gainers',(lists.topGainers||[]).slice(0,10)]];
+  const current={}; for(const [cat,rows] of cats)current[cat]=rows.map(r=>r.symbol);
+  if(!prevSeen)return{alerts:[],nextSeen:current,seeded:true};
+  const alerts=[]; const picked=new Set(); const overflow={early:[],revival:[],gainers:[]};
+  for(const [cat,rows] of cats){
+    const prev=new Set(prevSeen[cat]||[]);
+    for(const r of rows){
+      if(prev.has(r.symbol)||picked.has(r.symbol))continue;
+      const score=r.earlyScore??r.revivalScore??Math.round(r.change24h||0);
+      const last=(notified||{})[r.symbol];
+      if(last&&now-last.t<2*3600*1000&&score<(last.score||0)+15)continue; // 2h cooldown, score jump bypasses
+      if(alerts.length>=(maxAlerts||3)){overflow[cat].push(r.symbol);continue;}
+      picked.add(r.symbol); alerts.push({category:cat,row:r,score});
+    }
+  }
+  const nextSeen={};
+  for(const [cat] of cats)nextSeen[cat]=current[cat].filter(s=>!overflow[cat].includes(s));
+  return{alerts,nextSeen,seeded:false};
+}
+// NOTIFY-SELECT-END
+function alertText(a){
+  const r=a.row;
+  if(a.category==='early')return{title:`Early activity: ${r.symbol} dead coin waking up`,
+    body:`15m volume ${r.spikeMultiple}× quiet average${r.whaleSize?' · whale-size volume':''} · price move so far ${r.change24h>=0?'+':''}${Number(r.change24h||0).toFixed(2)}% in 24h · Early score ${r.earlyScore}/100. Analysis only, not financial advice.`,
+    tag:'early-'+r.symbol};
+  if(a.category==='revival')return{title:`Revival alert: ${r.symbol} ${r.change24h>=0?'+':''}${Number(r.change24h||0).toFixed(1)}% in 24h`,
+    body:`Volume ${r.volumeMultiple}× prior average · Revival score ${r.revivalScore}/100${r.isNewRecentHigh?' · New recent high':''}. Analysis only, not financial advice.`,
+    tag:'revival-'+r.symbol};
+  return{title:`Top gainer: ${r.symbol} ${r.change24h>=0?'+':''}${Number(r.change24h||0).toFixed(1)}% in 24h`,
+    body:`New in the Top gainers top 10 (gainer #${r.gainRank??'—'})${r.volumeMultiple!=null?' · Volume '+r.volumeMultiple+'× prior average':''}. Analysis only, not financial advice.`,
+    tag:'gainer-'+r.symbol};
+}
+async function checkNewCoinAlerts(d){
+  let state=null; try{state=JSON.parse(localStorage.getItem('revivalSeenV2')||'null');}catch(e){}
+  const now=Date.now();
+  // Users of the old broken version already granted permission but have no
+  // seen-list: treat current coins as new so the fixed alerts actually fire.
+  const legacyGranted=!state&&('Notification' in window)&&Notification.permission==='granted'
+    &&localStorage.getItem('notifyEnabled')==='1';
+  const prevSeen=state?state.seen:(legacyGranted?{early:[],revival:[],gainers:[]}:null);
+  const notified=state&&state.notified?state.notified:{};
+  const sel=selectNewCoinAlerts(prevSeen,d,notified,now,3);
+  const granted=('Notification' in window)&&Notification.permission==='granted';
+  let sent=0;
+  if(granted&&sel.alerts.length){
+    for(const a of sel.alerts){
+      const t=alertText(a);
+      const ok=await showBrowserNotification(t.title,t.body,t.tag);
+      if(ok){notified[a.row.symbol]={t:now,score:a.score};sent++;}
+      else{ // do not mark seen/notified: retry on the next check
+        sel.nextSeen[a.category]=sel.nextSeen[a.category].filter(s=>s!==a.row.symbol);}
+    }
+  }else if(!granted&&sel.alerts.length){
+    // No permission yet: still record seen so enabling later does not spam
+    // old coins; the confirmation test notification proves delivery.
+  }
+  try{localStorage.setItem('revivalSeenV2',JSON.stringify({seen:sel.nextSeen,notified,lastCheck:now}));}catch(e){}
+  if(sent)setNotifyEvent(sent+' new-coin notification(s) sent at '+new Date(now).toLocaleTimeString()+'.');
+  else if(granted)setNotifyEvent('Last automatic check '+new Date(now).toLocaleTimeString()+': no new early/revival/top-10 gainer coins since the previous check.');
+  return sent;
+}
+async function registerPeriodicSync(){
+  try{
+    const reg=await ensureSwRegistration();
+    if(reg&&'periodicSync' in reg){
+      await reg.periodicSync.register('revival-check',{minInterval:10*60*1000});
+      console.log('Periodic background sync registered (Chrome may limit how often it actually runs).');
+    }
+  }catch(e){console.log('Periodic background sync not available:',e&&e.message?e.message:e);}
+}
+const notifyEnableBtn=$('#notify-enable');
+if(notifyEnableBtn)notifyEnableBtn.onclick=async()=>{
+  if(!('Notification' in window)){notifyStatus();return;}
+  const wasGranted=Notification.permission==='granted';
+  if(!wasGranted){try{await Notification.requestPermission();}catch(e){console.error('requestPermission failed:',e);}}
+  notifyStatus();
+  if(Notification.permission==='granted'){
+    await registerPeriodicSync();
+    await sendTestNotification(); // immediate confirmation the bar works
+    loadRevival(true);
+  }else{
+    setNotifyEvent('Permission is '+Notification.permission+'. Allow notifications for this site in Chrome site settings, then try again.');
+  }
+};
+const notifyTestBtn=$('#notify-test');
+if(notifyTestBtn)notifyTestBtn.onclick=()=>sendTestNotification();
+if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',e=>{
+  if(e.data&&e.data.type==='revival-check')loadRevival(true);});
+let lastRevivalCheck=0;
+setInterval(()=>{ // automatic detection every 10 minutes while open/installed
+  if(Date.now()-lastRevivalCheck>=10*60*1000)loadRevival(true);
+},60*1000);
+document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible'&&Date.now()-lastRevivalCheck>=10*60*1000)loadRevival(true);});
+
+// Installable PWA (Chrome): service worker + install prompt
+if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.serviceWorker.register('sw.js').then(()=>{if('Notification' in window&&Notification.permission==='granted')registerPeriodicSync();}).catch(e=>console.error('Service worker registration failed:',e));});}
+let deferredInstall=null;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;const b=$('#install-app');if(b)b.hidden=false;});
+const installBtn=$('#install-app');
+if(installBtn)installBtn.onclick=async()=>{if(!deferredInstall)return;deferredInstall.prompt();try{await deferredInstall.userChoice;}catch(e){}deferredInstall=null;installBtn.hidden=true;};
+notifyStatus();
+setTimeout(()=>loadRevival(true),1500); // first automatic check on page load, then every 10 minutes; one-time permission already granted is remembered, never re-asked
+
+
+// ---- Volume required for target prices (inside Deep Direction) ----
+let lastVolumeTargets=null;
+function volumeTargetsHtml(d){
+  const vt=d.volumeTargets; lastVolumeTargets=vt||null;
+  if(!vt)return '<h3>Volume required for target prices</h3><p>Not enough candle history to estimate.</p>';
+  const row=r=>`<tr><td>${fmt(r.targetPrice)}</td><td class="${r.movePct>=0?'pos':'neg'}">${r.movePct>=0?'+':''}${r.movePct}%</td>
+    <td><b>${money(r.estimatedTotal24hVolumeUsdt.typical)}</b><br><span class="sub">range ${money(r.estimatedTotal24hVolumeUsdt.low)} – ${money(r.estimatedTotal24hVolumeUsdt.high)}</span></td>
+    <td>${money(r.estimatedAdditionalVolumeUsdt.typical)}<br><span class="sub">range ${money(r.estimatedAdditionalVolumeUsdt.low)} – ${money(r.estimatedAdditionalVolumeUsdt.high)}</span></td>
+    <td>${r.multipleVsQuietAverage}× quiet avg<br><span class="sub">${r.multipleVsCurrent24h}× current 24h</span></td>
+    <td>${esc(r.confidence)}</td></tr>`;
+  return `<h3>Volume required to reach target prices — estimate</h3>
+  <p>Current price <b>${fmt(vt.currentPrice)}</b> · Current 24h volume <b>${money(vt.current24hVolumeUsdt)}</b> (${vt.current24hCoinVolume==null?'—':Number(vt.current24hCoinVolume).toLocaleString()} ${esc(d.symbol)}) · Quiet-average day <b>${money(vt.quietAverageDailyVolumeUsdt)}</b> · Current volume is <b>${vt.currentMultipleVsQuiet}×</b> the quiet average.</p>
+  <p class="sub">${esc(vt.model.formula)} ${esc(vt.model.basis)}</p>
+  ${vt.workedExample?`<p>${esc(vt.workedExample)}</p>`:''}
+  <table><tr><th>Target price</th><th>Move needed</th><th>Estimated total USDT volume required during the move</th><th>Additional volume above current 24h</th><th>Volume multiple</th><th>Confidence</th></tr>
+  ${vt.targets.map(row).join('')}</table>
+  <p><label>Custom target price <input id="deep-custom-target" type="number" step="any" min="0" placeholder="e.g. 0.12"></label>
+  <button type="button" onclick="calcCustomVolumeTarget()">Calculate volume for custom target</button></p>
+  <div id="deep-custom-result"></div>
+  <p class="sub"><b>Estimate only — not a guarantee.</b> ${esc(vt.disclaimer)}</p>`;
+}
+window.calcCustomVolumeTarget=function(){
+  const vt=lastVolumeTargets; const el=$('#deep-custom-result'); if(!vt||!el)return;
+  const target=parseFloat(($('#deep-custom-target')||{}).value);
+  if(!(target>0)||target===vt.currentPrice){el.textContent='Enter a target price above 0 and different from the current price.';return;}
+  const model=target>vt.currentPrice?vt.model.up:vt.model.down;
+  const move=Math.abs(Math.log(target/vt.currentPrice));
+  const totalFor=a=>vt.quietAverageDailyVolumeUsdt*Math.max(0.05,Math.min(5000,move/a));
+  const typical=totalFor(model.aTypical),low=totalFor(model.aStrong),high=totalFor(model.aWeak);
+  const pctMove=((target/vt.currentPrice)-1)*100;
+  el.innerHTML=`<p>Target <b>${fmt(target)}</b> (${pctMove>=0?'+':''}${pctMove.toFixed(2)}% from ${fmt(vt.currentPrice)}): estimated total USDT volume required during the move <b>${money(typical)}</b> (range ${money(low)} – ${money(high)}), additional above current 24h about <b>${money(Math.max(0,typical-vt.current24hVolumeUsdt))}</b>, about <b>${(typical/vt.quietAverageDailyVolumeUsdt).toFixed(2)}×</b> the quiet-average day. Confidence: ${esc(model.confidence)}. Estimate only — order-book depth and selling pressure can change this completely.</p>`;
+};
+
+// ---- Liquidation Calculator (separate section) ----
+function renderLiquidation(){
+  const el=$('#liq-result'); if(!el)return;
+  const num=id=>parseFloat(($('#'+id)||{}).value);
+  const r=liquidation({wallet:num('liq-wallet'),margin:num('liq-margin'),
+    leverage:num('liq-leverage'),entryPrice:num('liq-entry'),
+    maintenanceRatePct:num('liq-maintenance'),mode:$('#liq-mode').value});
+  if(r.error){el.innerHTML=`<p class="neg"><b>${esc(r.error)}</b></p>`;return;}
+  const sym=($('#liq-symbol').value||'BTC').toUpperCase();
+  const row=x=>`<tr><td><b>${x.direction==='long'?'Long (up)':'Short (down)'}</b></td><td>${x.mode}</td>
+    <td><b>${fmt(x.liquidationPrice)}</b></td><td>${x.moveToLiquidationPct}% ${x.direction==='long'?'down':'up'}</td>
+    <td>${money2(x.lossAtLiquidationUsdt)}</td><td>${money2(x.remainingWalletUsdt)}</td></tr>`;
+  el.innerHTML=`
+  <p>Position size: <b>${money(r.positionSizeUsdt)}</b> (${money(r.marginUsdt)} margin × ${r.leverage}×) ·
+  Quantity: <b>${Number(r.quantity).toLocaleString(undefined,{maximumFractionDigits:6})} ${esc(sym)}</b> ·
+  Entry: <b>${fmt(r.entryPrice)}</b> · Wallet: <b>${money(r.walletUsdt)}</b> · Maintenance rate: <b>${r.maintenanceRatePct}%</b> (editable — exchanges and tiers differ)</p>
+  ${r.warnings.map(w=>`<p class="neg"><b>⚠️ ${esc(w)}</b></p>`).join('')}
+  <table><tr><th>Direction</th><th>Margin mode</th><th>Estimated liquidation price</th><th>Move to liquidation</th><th>Loss at liquidation</th><th>Remaining wallet</th></tr>
+  ${r.rows.map(row).join('')}</table>
+  <p class="sub">Formulas: isolated long liquidation ≈ ${esc(r.formulas.isolatedLong)}; isolated short ≈ ${esc(r.formulas.isolatedShort)}; cross: ${esc(r.formulas.cross)}. In isolated mode only the margin used backs the position; in cross mode the whole wallet backs it, so liquidation is further away but can lose much more.</p>
+  <h4>Profit / loss at price moves (${esc($('#liq-mode').value)} margin, capped at liquidation)</h4>
+  <table><tr><th>Price move</th><th>Price</th><th>Long PnL</th><th>Short PnL</th></tr>
+  ${r.pnlTable.map(p=>`<tr><td>${p.priceMovePct>=0?'+':''}${p.priceMovePct}%</td><td>${fmt(p.price)}</td>
+    <td class="${p.longPnlUsdt>=0?'pos':'neg'}">${money(p.longPnlUsdt)}${p.longLiquidated?' <b>LIQUIDATED</b>':''}</td>
+    <td class="${p.shortPnlUsdt>=0?'pos':'neg'}">${money(p.shortPnlUsdt)}${p.shortLiquidated?' <b>LIQUIDATED</b>':''}</td></tr>`).join('')}</table>
+  <p class="sub"><b>Approximation only.</b> ${esc(r.disclaimer)}</p>`;
+}
+async function loadLiquidationPrice(){
+  const sym=($('#liq-symbol').value||'BTC').trim().toUpperCase().replace(/USDT$/,'');
+  $('#liq-symbol').value=sym;
+  const status=$('#liq-price-status');
+  try{
+    const price=await fetchLivePrice(sym);
+    if(!(price>0))throw new Error('price not found');
+    $('#liq-entry').value=price;
+    if(status)status.textContent='Live '+sym+' price loaded: '+fmt(price)+' — you can also type any manual entry price.';
+  }catch(e){
+    if(status)status.textContent='Could not load live price for '+sym+' ('+e.message+'). Type the entry price manually — the calculator works offline/manual too.';
+  }
+  renderLiquidation();
+}
+function initLiquidation(){
+  if(!$('#liq-result'))return;
+  ['liq-wallet','liq-margin','liq-leverage','liq-entry','liq-maintenance','liq-mode','liq-direction']
+    .forEach(id=>{const n=$('#'+id);if(n)n.addEventListener('input',renderLiquidation);if(n)n.addEventListener('change',renderLiquidation);});
+  const fetchBtn=$('#liq-fetch'); if(fetchBtn)fetchBtn.onclick=loadLiquidationPrice;
+  const form=$('#liq-form'); if(form)form.onsubmit=e=>{e.preventDefault();loadLiquidationPrice();};
+  renderLiquidation();
+  loadLiquidationPrice(); // default example: BTC live price, $100 wallet, $10 margin, 150x
+}
+
+async function fetchLivePrice(sym){
+  const list=await allCoins(); const c=list.find(x=>x.symbol===sym);
+  if(c&&c.price>0)return c.price;
+  throw new Error('coin not in Binance/Gate.io USDT listings');
+}
+
+initLiquidation();
+renderRecent();renderWatch();runAnalyze('BTC');
