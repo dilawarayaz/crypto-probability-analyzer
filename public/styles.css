@@ -138,3 +138,85 @@ footer{
 .badge.tag-late{color:#fff;background:var(--bear);border-color:var(--bear);font-weight:700}
 #lang-toggle{border-color:var(--accent);color:var(--accent)}
 label.sub input[type=checkbox]{vertical-align:middle;margin-right:4px}
+
+/* ===== Mobile app layout (PWA): app bar + bottom tab bar ===== */
+html{-webkit-text-size-adjust:100%}
+body{overflow-x:hidden;padding-left:max(20px,env(safe-area-inset-left));padding-right:max(20px,env(safe-area-inset-right))}
+img,table{max-width:100%}
+button,input,select{min-height:44px}
+input,select{font-size:16px} /* prevents iOS/Android zoom on focus */
+.chip{min-height:40px;display:inline-flex;align-items:center}
+
+/* Sticky app bar */
+header.appbar{
+  position:sticky;top:0;z-index:60;padding:10px 0 8px;
+  margin:0 -20px;padding-left:20px;padding-right:20px;
+  background:rgba(11,18,32,.95);backdrop-filter:blur(12px);
+  border-bottom:1px solid var(--border-soft);
+  padding-top:calc(10px + env(safe-area-inset-top));
+}
+.appbar-row{display:flex;align-items:center;gap:10px}
+.app-icon{width:40px;height:40px;border-radius:10px;flex:none}
+.appbar-title{flex:1;min-width:0}
+.appbar-title h1{font-size:1.12rem;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.appbar-tag{margin:0;color:var(--faint);font-size:.78rem}
+.header-sub{margin:8px 0 2px}
+#install-app{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);flex:none}
+#lang-toggle{flex:none}
+
+/* Tab bar: top pills on desktop, bottom app bar on mobile */
+nav.tabbar button{display:inline-flex;align-items:center;gap:7px;min-height:44px}
+.nav-ico{width:20px;height:20px;flex:none}
+
+@media(max-width:760px){
+  body{padding:0 14px calc(84px + env(safe-area-inset-bottom));font-size:15.5px}
+  header.appbar{margin:0 -14px;padding-left:14px;padding-right:14px}
+  .appbar-title h1{font-size:1rem}
+  .appbar-tag{display:none}
+  .header-sub{display:none} /* keep the app bar compact on phones */
+  #lang-toggle,#install-app{padding:8px 10px;font-size:.85rem}
+  h2{font-size:1.18rem}
+  /* Bottom navigation, thumb-reachable, horizontally scrollable */
+  nav.tabbar{
+    position:fixed;left:0;right:0;bottom:0;top:auto;z-index:70;
+    margin:0;padding:6px 6px calc(6px + env(safe-area-inset-bottom));
+    flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;
+    -webkit-overflow-scrolling:touch;scrollbar-width:none;
+    background:rgba(13,23,41,.97);backdrop-filter:blur(14px);
+    border-top:1px solid var(--border);border-bottom:none;
+    box-shadow:0 -8px 24px rgba(2,6,17,.5);
+  }
+  nav.tabbar::-webkit-scrollbar{display:none}
+  nav.tabbar button{
+    flex:1 0 auto;flex-direction:column;gap:3px;justify-content:center;
+    min-width:66px;min-height:56px;padding:6px 8px;
+    border:none;border-radius:12px;font-size:.72rem;font-weight:600;
+    color:var(--muted);background:transparent;
+  }
+  nav.tabbar button.active{background:rgba(56,189,248,.16);color:var(--accent)}
+  nav.tabbar .nav-ico{width:23px;height:23px}
+  /* Forms stack full-width */
+  form{gap:8px}
+  form input,form select{flex:1 1 120px;min-width:0}
+  form button{flex:1 1 auto}
+  input[list]{min-width:0}
+  #coin-search{width:100%}
+  .calc-form{grid-template-columns:1fr 1fr}
+  /* Tables scroll inside their card, never the page */
+  table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch;white-space:nowrap;font-size:.9rem}
+  table.revival{white-space:normal}
+  th,td{padding:8px}
+  .card,.summary,.astro-box,.risk-note{padding:12px 14px}
+  .bar{font-size:.85rem}
+  footer{margin-top:28px}
+}
+@media(max-width:430px){
+  .calc-form{grid-template-columns:1fr}
+  .app-icon{width:34px;height:34px}
+  #lang-toggle{font-size:.8rem}
+}
+@media(display-mode:standalone){
+  .header-sub{display:none}
+}
+nav.tabbar{position:static;margin-top:12px}
+@media(max-width:760px){nav.tabbar{position:fixed;margin:0}}

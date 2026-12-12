@@ -1522,7 +1522,14 @@ if('serviceWorker' in navigator){window.addEventListener('load',()=>{navigator.s
 let deferredInstall=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;const b=$('#install-app');if(b)b.hidden=false;});
 const installBtn=$('#install-app');
-if(installBtn)installBtn.onclick=async()=>{if(!deferredInstall)return;deferredInstall.prompt();try{await deferredInstall.userChoice;}catch(e){}deferredInstall=null;installBtn.hidden=true;};
+const isStandalone=window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone===true;
+if(installBtn&&!isStandalone)installBtn.hidden=false; // always offer install in the app bar until installed
+window.addEventListener('appinstalled',()=>{if(installBtn)installBtn.hidden=true;deferredInstall=null;});
+if(installBtn)installBtn.onclick=async()=>{
+  if(deferredInstall){deferredInstall.prompt();try{await deferredInstall.userChoice;}catch(e){}deferredInstall=null;installBtn.hidden=true;return;}
+  alert(T('To install: tap the Chrome menu (⋮) at the top right, then "Install app" or "Add to Home screen". The app will open full-screen from your home screen like a real app.',
+          'Install karne ke liye: upar right par Chrome menu (⋮) dabayein, phir "Install app" ya "Add to Home screen" chunein. App home screen se full-screen khulegi, bilkul asal app ki tarah.'));
+};
 notifyStatus();
 setTimeout(()=>loadRevival(true),1500); // first automatic check on page load, then every 10 minutes; one-time permission already granted is remembered, never re-asked
 
