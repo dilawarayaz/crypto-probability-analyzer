@@ -160,3 +160,25 @@ test('license credit preserved in README', () => {
   assert.match(readme, /Qunbar Ayyaz/);
   assert.match(readme, /MIT/);
 });
+
+// ---- 10. Simple Urdu toggle regression (2026-12-12 bug) ----
+// Bug: toggle only flipped its own label + re-rendered the hidden My Tools
+// tab; no [data-en] elements existed and visible Analyzer/Deep results were
+// never re-rendered, so nothing appeared to change.
+test('urdu toggle re-renders visible results and static UI is translatable', () => {
+  const app = fs.readFileSync(path.join(__dirname, '..', 'docs', 'app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'docs', 'index.html'), 'utf8');
+  const handler = app.slice(app.indexOf('langBtn.onclick'));
+  assert.match(handler.slice(0, 600), /renderAnalyzeResult\(lastAnalyzeData\)/);
+  assert.match(handler.slice(0, 600), /renderDeep\(lastDeepData\)/);
+  assert.match(handler.slice(0, 600), /localStorage\.setItem\('lang',LANG\)/);
+  assert.ok((html.match(/data-en=/g) || []).length >= 15, 'static UI has data-en/data-ur pairs');
+  assert.ok((html.match(/data-ur=/g) || []).length >= 15);
+  assert.match(app, /Asan khulasa/);
+  assert.match(app, /URDU_HINTS/);
+  for (const f of ['app.js', 'index.html', 'sw.js']) {
+    assert.equal(
+      fs.readFileSync(path.join(__dirname, '..', 'docs', f), 'utf8'),
+      fs.readFileSync(path.join(__dirname, '..', 'public', f), 'utf8'), f + ' synced');
+  }
+});

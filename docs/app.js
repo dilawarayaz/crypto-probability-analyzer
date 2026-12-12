@@ -1045,26 +1045,26 @@ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',
 
 // ---- Plain-language helpers (display only — no calculation logic) ----
 function leanInfo(pct){
-  if(pct>=60)return{text:'Indicators lean bullish',cls:'pos'};
-  if(pct>=55)return{text:'Slightly bullish',cls:'pos'};
-  if(pct>=45)return{text:'Mixed — no strong signal',cls:''};
-  if(pct>=40)return{text:'Slightly bearish',cls:'neg'};
-  return{text:'Indicators lean bearish',cls:'neg'};
+  if(pct>=60)return{text:T('Indicators lean bullish','Indicators upar ki taraf hain (bullish)'),cls:'pos'};
+  if(pct>=55)return{text:T('Slightly bullish','Thora sa bullish (upar ki taraf)'),cls:'pos'};
+  if(pct>=45)return{text:T('Mixed — no strong signal','Mixed hai — koi mazboot signal nahi'),cls:''};
+  if(pct>=40)return{text:T('Slightly bearish','Thora sa bearish (neeche ki taraf)'),cls:'neg'};
+  return{text:T('Indicators lean bearish','Indicators neeche ki taraf hain (bearish)'),cls:'neg'};
 }
 function summaryBox(items){
-  return `<div class="summary"><h3>Simple summary</h3><ul>${items.map(i=>`<li>${i}</li>`).join('')}</ul></div>`;
+  return `<div class="summary"><h3>${T('Simple summary','Asan khulasa')}</h3><ul>${items.map(i=>`<li>${i}</li>`).join('')}</ul></div>`;
 }
 function keyLevelsItems(d){
   const items=[];const up=(d.ladderUp||[])[0],dn=(d.ladderDown||[])[0];
-  if(up)items.push(`Nearest key level above: <b>${fmt(up.price)}</b> — estimated ${up.chance}% chance price reaches it.`);
-  if(dn)items.push(`Nearest key level below: <b>${fmt(dn.price)}</b> — estimated ${dn.chance}% chance price reaches it.`);
+  if(up)items.push(T(`Nearest key level above: <b>${fmt(up.price)}</b> — estimated ${up.chance}% chance price reaches it.`,`Upar ka qareebi ahem level: <b>${fmt(up.price)}</b> — andaza hai ke price ke wahan pohanchne ka ${up.chance}% chance hai.`));
+  if(dn)items.push(T(`Nearest key level below: <b>${fmt(dn.price)}</b> — estimated ${dn.chance}% chance price reaches it.`,`Neeche ka qareebi ahem level: <b>${fmt(dn.price)}</b> — andaza hai ke price ke wahan pohanchne ka ${dn.chance}% chance hai.`));
   return items;
 }
 function fundingHint(f){
   if(f==null)return '';
-  if(f>0)return 'Funding is positive: traders betting on price going up (longs) pay traders betting on down (shorts). A positive funding rate often means longs are crowded.';
-  if(f<0)return 'Funding is negative: traders betting on price going down (shorts) pay traders betting on up (longs). A negative funding rate often means shorts are crowded.';
-  return 'Funding is 0%: right now neither longs nor shorts are paying the other side.';
+  if(f>0)return T('Funding is positive: traders betting on price going up (longs) pay traders betting on down (shorts). A positive funding rate often means longs are crowded.','Funding positive hai: upar ki bet lagane walay (longs) neeche ki bet walon (shorts) ko pay kar rahe hain. Zyada funding ka matlab hai longs bheed mein hain.');
+  if(f<0)return T('Funding is negative: traders betting on price going down (shorts) pay traders betting on up (longs). A negative funding rate often means shorts are crowded.','Funding negative hai: neeche ki bet lagane walay (shorts) upar ki bet walon (longs) ko pay kar rahe hain. Is ka matlab hai shorts bheed mein hain.');
+  return T('Funding is 0%: right now neither longs nor shorts are paying the other side.','Funding 0% hai: abhi koi side dusri ko pay nahi kar rahi.');
 }
 function liqRiskHtml(r){
   const dir=(($('#liq-direction')||{}).value)||'long';
@@ -1090,34 +1090,39 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
 // Analyzer
 let recent=safeParse('recent',['BTC']);if(!Array.isArray(recent))recent=['BTC'];
 function renderRecent(){$('#recent').innerHTML=recent.map(s=>`<button class="chip" onclick="analyze('${esc(s)}')">${esc(s)}</button>`).join('');}
+let lastAnalyzeData=null;
 async function runAnalyze(sym){
   sym=(sym||$('#symbol').value).trim().toUpperCase().replace(/USDT$/,'');$('#symbol').value=sym;
   $('#result').textContent='Analyzing '+sym+'…';
   try{const d=await analyzeSymbol(sym,$('#tf').value);
     recent=[sym,...recent.filter(x=>x!==sym)].slice(0,10);localStorage.setItem('recent',JSON.stringify(recent));renderRecent();
+    renderAnalyzeResult(d);
+  }catch(e){$('#result').textContent='Error: '+e.message;}
+}
+function renderAnalyzeResult(d){
+    lastAnalyzeData=d;
     const m=d.meta||{};
     const ladder=(rows,cls)=>rows.map(r=>`<tr><td>${fmt(r.price)}</td><td class="${cls}">${r.chance}%</td><td>${r.touches?r.touches+' touches':'ATR step'}</td></tr>`).join('');
     $('#result').innerHTML=`
     <h2>${esc(d.symbol)}/USDT — ${fmt(d.price)} <span class="badge">${esc(d.source)}</span></h2>
     <div class="bar"><div class="bull" style="width:${d.bullish}%">Bullish ${d.bullish}%</div><div class="bear" style="width:${d.bearish}%">Bearish ${d.bearish}%</div></div>
     <p class="verdict ${leanInfo(d.bullish).cls}">${leanInfo(d.bullish).text}</p>
-    <p class="hint">This percentage is a score combined from ${d.signals.length} technical indicators — an estimate, not a guarantee. Markets can always move the other way.</p>
-    ${summaryBox([`<b class="${leanInfo(d.bullish).cls}">${leanInfo(d.bullish).text}</b> — overall, the indicators score ${d.bullish}% bullish vs ${d.bearish}% bearish.`,...keyLevelsItems(d),'This score is not a prediction, and a high score can still lose. Only risk money you can afford to lose.'])}
+    <p class="hint">${T(`This percentage is a score combined from ${d.signals.length} technical indicators — an estimate, not a guarantee. Markets can always move the other way.`,`Ye percentage ${d.signals.length} technical indicators ka mila hua score hai — sirf andaza hai, guarantee nahi. Market hamesha ulti taraf bhi ja sakti hai.`)}</p>
+    ${summaryBox([`<b class="${leanInfo(d.bullish).cls}">${leanInfo(d.bullish).text}</b> — ${T(`overall, the indicators score ${d.bullish}% bullish vs ${d.bearish}% bearish.`,`kul mila kar indicators ${d.bullish}% bullish aur ${d.bearish}% bearish hain.`)}`,...keyLevelsItems(d),T('This score is not a prediction, and a high score can still lose. Only risk money you can afford to lose.','Ye score koi peshangoi nahi hai, zyada score par bhi nuqsan ho sakta hai. Sirf utna paisa risk karein jitna khone ki taqat ho.')])}
     <p>24h change: <b class="${m.change24h>=0?'pos':'neg'}">${m.change24h==null?'—':m.change24h.toFixed(2)+'%'}</b> ·
     USDT volume (money): <b>${money(m.usdtVolume)}</b> · Coin volume: <b>${m.coinVolume==null?'—':Number(m.coinVolume).toLocaleString(undefined,{maximumFractionDigits:0})} ${esc(d.symbol)}</b> ·
     Funding: <b>${d.funding==null?'—':(d.funding*100).toFixed(4)+'%'}</b></p>
     ${d.funding==null?'':`<p class="hint">${fundingHint(d.funding)}</p>`}
     <p>RSI ${d.rsi.toFixed(1)} · ADX ${d.adx.toFixed(1)} · Stochastic ${d.stochK.toFixed(1)} · VWAP distance ${d.vwapDistPct.toFixed(2)}% ·
     Timeframes: ${Object.entries(d.timeframes).map(([t,v])=>`${t} ${v.bullish}% bullish`).join(' · ')}</p>
-    <p class="hint">RSI measures recent buying vs selling pressure — above 70 usually means overbought (price stretched up), below 30 means oversold (stretched down). ADX shows how strong the trend is, whichever way it points.</p>
-    <p class="hint">The ladders below estimate the chance that price reaches each level, based on recent volatility (ATR — the typical size of a price swing). Closer levels get a higher chance.</p>
-    <div class="grid"><div><h3>Bullish ladder — chance of reaching</h3><table><tr><th>Price</th><th>Chance</th><th>Basis</th></tr>${ladder(d.ladderUp,'pos')}</table></div>
-    <div><h3>Bearish ladder — chance of reaching</h3><table><tr><th>Price</th><th>Chance</th><th>Basis</th></tr>${ladder(d.ladderDown,'neg')}</table></div></div>
-    <h3>Signals (${d.signals.length})</h3><table><tr><th>Signal</th><th>Lean</th><th>Detail</th></tr>
+    <p class="hint">${T('RSI measures recent buying vs selling pressure — above 70 usually means overbought (price stretched up), below 30 means oversold (stretched down). ADX shows how strong the trend is, whichever way it points.','RSI kharidari vs bikwali ka pressure dikhata hai — 70 se upar matlab overbought (price zyada khinch gaya), 30 se neeche matlab oversold. ADX batata hai trend kitna mazboot hai, chahe jis taraf ho.')}</p>
+    <p class="hint">${T('The ladders below estimate the chance that price reaches each level, based on recent volatility (ATR — the typical size of a price swing). Closer levels get a higher chance.','Neeche wali ladders andaza deti hain ke price har level tak pohanchne ka kitna chance hai, recent volatility (ATR — aam price swing ka size) ki bunyad par. Qareebi levels ka chance zyada hota hai.')}</p>
+    <div class="grid"><div><h3>${T('Bullish ladder — chance of reaching','Bullish ladder — upar pohanchne ka chance')}</h3><table><tr><th>${T('Price','Price')}</th><th>${T('Chance','Chance')}</th><th>${T('Basis','Bunyad')}</th></tr>${ladder(d.ladderUp,'pos')}</table></div>
+    <div><h3>${T('Bearish ladder — chance of reaching','Bearish ladder — neeche pohanchne ka chance')}</h3><table><tr><th>${T('Price','Price')}</th><th>${T('Chance','Chance')}</th><th>${T('Basis','Bunyad')}</th></tr>${ladder(d.ladderDown,'neg')}</table></div></div>
+    <h3>${T('Signals','Signals')} (${d.signals.length})</h3><table><tr><th>Signal</th><th>Lean</th><th>Detail</th></tr>
     ${d.signals.map(s=>`<tr><td>${esc(s.name)}</td><td class="${s.vote>0.1?'pos':s.vote<-0.1?'neg':''}">${s.vote>0.1?'Bullish':s.vote<-0.1?'Bearish':'Neutral'}</td><td>${esc(s.detail)}</td></tr>`).join('')}</table>
     <p class="sub">${esc(d.disclaimer)}</p><div id="analyzer-extra"></div>`;
     afterAnalyze(d);
-  }catch(e){$('#result').textContent='Error: '+e.message;}
 }
 $('#analyze-form').onsubmit=e=>{e.preventDefault();runAnalyze();};
 $('#tf').onchange=()=>runAnalyze();
@@ -1190,23 +1195,25 @@ function aspectList(title,rows){
   return `<h4>${title} (${rows.length})</h4><table><tr><th>Aspect</th><th>Separation</th><th>Orb</th></tr>
   ${rows.map(a=>`<tr><td>${esc(a.a)} ${esc(a.symbol)} ${esc(a.b)} (${esc(a.aspect)})</td><td>${a.separationDeg}°</td><td>${a.orbDeg}°</td></tr>`).join('')}</table>`;
 }
+let lastDeepData=null;
 function renderDeep(d){
+  lastDeepData=d;
   const e=d.evidence,a=d.astro,m=d.math,mk=d.market,f=d.fundamentals;
   const ladder=(rows,cls)=>rows.map(r=>`<tr><td>${fmt(r.price)}</td><td class="${cls}">${r.chance}%</td><td>${r.touches?r.touches+' touches':'ATR step'}</td></tr>`).join('');
   const bar=(label,bull)=>`<p><b>${label}</b></p><div class="bar"><div class="bull" style="width:${bull}%">Bullish ${bull}%</div><div class="bear" style="width:${100-bull}%">Bearish ${100-bull}%</div></div>`;
   lastDeepText=`${d.symbol}/USDT Deep Direction — ${d.verdict}. Price ${fmt(d.price)}. Evidence-based: Bullish ${e.bullishPct}% / Bearish ${e.bearishPct}%. Astrological lean (experimental, separate): Bullish ${a.leanBullishPct}%. Combined (90% evidence + 10% astro): Bullish ${d.combined.bullishPct}%. Invalidation: ${fmt(d.invalidationLevel)}. Analysis only, not financial advice. Astrology has no scientific evidence for predicting markets.`;
   $('#deep-result').innerHTML=`
   <h2>${esc(d.symbol)}/USDT — ${fmt(d.price)} <span class="badge">${esc(d.source||'live data')}</span></h2>
-  <h3>Direction verdict: ${esc(d.verdict)}</h3>
-  ${summaryBox([`<b class="${leanInfo(e.bullishPct).cls}">${leanInfo(e.bullishPct).text}</b> — the evidence-based score is ${e.bullishPct}% bullish vs ${e.bearishPct}% bearish.`,...keyLevelsItems(d),`Invalidation level: <b>${fmt(d.invalidationLevel)}</b> — a closed 4h candle below it invalidates the bullish side of this read.`,'The combined view below adds a small experimental astrology lean (10%). That part is entertainment, not evidence — base any decision on the evidence score, and only risk money you can afford to lose.'])}
-  ${bar('Evidence-based probability (technical + volume + funding + market context)',e.bullishPct)}
-  <p class="hint">In plain words: of all the technical, volume and funding evidence combined, ${e.bullishPct}% points up and ${e.bearishPct}% points down. It is an estimate, not a guarantee.</p>
-  <p>Invalidation level: <b>${fmt(d.invalidationLevel)}</b> — ${esc(d.invalidationNote)}</p>
+  <h3>${T('Direction verdict','Direction ka faisla')}: ${esc(d.verdict)}</h3>
+  ${summaryBox([`<b class="${leanInfo(e.bullishPct).cls}">${leanInfo(e.bullishPct).text}</b> — ${T(`the evidence-based score is ${e.bullishPct}% bullish vs ${e.bearishPct}% bearish.`,`saboot par mabni score ${e.bullishPct}% bullish aur ${e.bearishPct}% bearish hai.`)}`,...keyLevelsItems(d),T(`Invalidation level: <b>${fmt(d.invalidationLevel)}</b> — a closed 4h candle below it invalidates the bullish side of this read.`,`Invalidation level: <b>${fmt(d.invalidationLevel)}</b> — 4h candle is ke neeche close ho to bullish reading khatam samjhein.`),T('The combined view below adds a small experimental astrology lean (10%). That part is entertainment, not evidence — base any decision on the evidence score, and only risk money you can afford to lose.','Neeche combined view mein chhota sa astrology hissa (10%) hai — wo sirf entertainment hai, saboot nahi. Faisla evidence score par karein, aur sirf utna paisa risk karein jitna khone ki taqat ho.')])}
+  ${bar(T('Evidence-based probability (technical + volume + funding + market context)','Saboot par mabni probability (technical + volume + funding + market)'),e.bullishPct)}
+  <p class="hint">${T(`In plain words: of all the technical, volume and funding evidence combined, ${e.bullishPct}% points up and ${e.bearishPct}% points down. It is an estimate, not a guarantee.`,`Asan alfaaz mein: tamam technical, volume aur funding saboot mila kar ${e.bullishPct}% upar ki taraf aur ${e.bearishPct}% neeche ki taraf ishara karta hai. Ye andaza hai, guarantee nahi.`)}</p>
+  <p>${T('Invalidation level','Invalidation level')}: <b>${fmt(d.invalidationLevel)}</b> — ${esc(d.invalidationNote)}</p>
   <button type="button" id="deep-copy">Copy result summary</button>
   <button type="button" id="deep-share">Share result</button>
-  <div class="grid"><div><h3>Bullish ladder — chance of reaching</h3><table><tr><th>Price</th><th>Chance</th><th>Basis</th></tr>${ladder(d.ladderUp,'pos')}</table></div>
-  <div><h3>Bearish ladder — chance of reaching</h3><table><tr><th>Price</th><th>Chance</th><th>Basis</th></tr>${ladder(d.ladderDown,'neg')}</table></div></div>
-  <p class="hint">Ladder chances are estimates based on recent volatility (ATR — the typical size of a price swing). They are not promises that price will reach a level.</p>
+  <div class="grid"><div><h3>${T('Bullish ladder — chance of reaching','Bullish ladder — upar pohanchne ka chance')}</h3><table><tr><th>${T('Price','Price')}</th><th>${T('Chance','Chance')}</th><th>${T('Basis','Bunyad')}</th></tr>${ladder(d.ladderUp,'pos')}</table></div>
+  <div><h3>${T('Bearish ladder — chance of reaching','Bearish ladder — neeche pohanchne ka chance')}</h3><table><tr><th>${T('Price','Price')}</th><th>${T('Chance','Chance')}</th><th>${T('Basis','Bunyad')}</th></tr>${ladder(d.ladderDown,'neg')}</table></div></div>
+  <p class="hint">${T('Ladder chances are estimates based on recent volatility (ATR — the typical size of a price swing). They are not promises that price will reach a level.','Ladder ke chances recent volatility (ATR — aam price swing ka size) par mabni andazay hain. Ye wada nahi ke price us level tak zaroor jayegi.')}</p>
 
   ${volumeTargetsHtml(d)}
 
@@ -1226,7 +1233,7 @@ function renderDeep(d){
   <p>Trend regression 30d: <b>${m.regression30d?m.regression30d.slopePctPerDay+'%/day, R² '+m.regression30d.r2+', 7d trend-line '+fmt(m.regression30d.projected7d)+', 30d trend-line '+fmt(m.regression30d.projected30d):'—'}</b><br>
   Trend regression 90d: <b>${m.regression90d?m.regression90d.slopePctPerDay+'%/day, R² '+m.regression90d.r2:'—'}</b> <span class="sub">(extrapolation, not a forecast guarantee)</span></p>
   <p>Volatility: ATR(4h) <b>${fmt(m.volatility.atr4h)}</b> (${m.volatility.atrPctOfPrice}% of price) · Realized vol 30d annualized <b>${m.volatility.realizedVol30dAnnualizedPct}%</b> · Daily move std <b>${m.volatility.dailyMoveStdPct}%</b></p>
-  <p class="hint">ATR (Average True Range) is the typical size of one price swing — a bigger ATR means bigger, faster moves and more risk.</p>
+  <p class="hint">${T('ATR (Average True Range) is the typical size of one price swing — a bigger ATR means bigger, faster moves and more risk.','ATR aam price swing ka size hai — ATR zyada matlab bare aur tez moves, zyada risk.')}</p>
   ${m.volumeProfile?`<p>Volume profile (90d): point of control <b>${fmt(m.volumeProfile.pointOfControl)}</b>, value area <b>${fmt(m.volumeProfile.valueAreaLow)} – ${fmt(m.volumeProfile.valueAreaHigh)}</b>, price vs POC ${m.volumeProfile.priceVsPocPct}%</p>`:''}
 
   <h3>Market, volume, whales, fundamentals</h3>
@@ -1841,7 +1848,13 @@ function applyLang(){
   document.querySelectorAll('[data-en]').forEach(el=>{el.textContent=LANG==='ur'?el.dataset.ur:el.dataset.en;});
 }
 const langBtn=$('#lang-toggle');
-if(langBtn)langBtn.onclick=()=>{LANG=LANG==='ur'?'en':'ur';try{localStorage.setItem('lang',LANG);}catch(e){}applyLang();renderMyTools();};
+if(langBtn)langBtn.onclick=()=>{LANG=LANG==='ur'?'en':'ur';try{localStorage.setItem('lang',LANG);}catch(e){}
+  applyLang();
+  // Re-render already-visible results so the language change is seen at once
+  // (previously only the button label + hidden My Tools tab changed).
+  if(lastAnalyzeData)renderAnalyzeResult(lastAnalyzeData);
+  if(lastDeepData)renderDeep(lastDeepData);
+  renderMyTools();};
 const URDU_HINTS=`<div class="summary"><h3>Asan Urdu mein samjhein</h3><ul>
 <li><b>Bullish %</b> — indicators kitna upar ki taraf ishara kar rahe hain. Ye guarantee nahi, sirf andaza hai.</li>
 <li><b>RSI</b> — kharidari vs bikwali ka pressure. 70 se upar = overbought (price zyada khinch gaya), 30 se neeche = oversold.</li>
