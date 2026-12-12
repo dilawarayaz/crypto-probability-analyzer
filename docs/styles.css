@@ -132,3 +132,9 @@ footer{
   table{display:block;overflow-x:auto;white-space:nowrap}
   table.revival{white-space:normal}
 }
+
+/* Improvements: early/late tags, alert/paper tables */
+.badge.tag-early{color:#04160b;background:var(--bull);border-color:var(--bull);font-weight:700}
+.badge.tag-late{color:#fff;background:var(--bear);border-color:var(--bear);font-weight:700}
+#lang-toggle{border-color:var(--accent);color:var(--accent)}
+label.sub input[type=checkbox]{vertical-align:middle;margin-right:4px}

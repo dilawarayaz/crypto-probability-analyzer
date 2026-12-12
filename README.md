@@ -8,6 +8,20 @@
 > - **Early Activity:** the 15m volume-spike baseline has a $100 minimum, so dust volume on dead coins can no longer produce absurd multiples (e.g. 86,421×) or inflate the early score.
 > - **All Coins:** stock/index contracts SAMSUNG, GOOGLB, TSM and NAS100 added to the non-crypto denylist.
 >
+> **Improvements added in this fork (2026-12-12, all free-data + localStorage, no API keys):**
+> 1. **Track Record** — the tool records its own Analyzer/Deep Direction calls (price + bullish %) in your browser, scores them after 24h (HIT/MISS/FLAT ±0.5%), and shows hit rate + calibration (when it said 60–70% bullish, how often price actually rose). Starts empty — no invented history.
+> 2. **Revival EARLY/LATE tags** — first-appearance time, price and 24h move are saved per coin; EARLY = first seen before a +10% 24h move, LATE = already risen (like Binance top gainers). Shows % since first seen.
+> 3. **Tokenized-stock filter** — SNPS, APP, MRNA, COHR and ~150 other tokenized stocks/ETFs/indices are hidden from Revival/Gainers by default, with a toggle to show them.
+> 4. **Derivatives panel** — open interest (+24h change), long/short account ratio, top-trader ratio (Binance futures public API, Gate.io fallback where Binance is geo-blocked) and clearly-labelled *estimated* liquidation zones (free APIs publish no real liquidation map).
+> 5. **Per-coin Risk Score** (Low/Medium/High) from FDV/market-cap overhang, locked supply %, liquidity, volatility and funding extremity. Holder concentration is *not* included — free APIs don't provide it; check a block explorer.
+> 6. **Alert center** — price alerts, funding-extreme alerts (watchlist + BTC), new-revival-coin notifications, plus an optional Telegram webhook URL you supply yourself (stored only in your browser).
+> 7. **Watchlist + paper trading** — demo long/short trades with margin/leverage, live P&L, close/history and win-rate stats. No real money.
+> 8. **Unlock summary** — circulating vs total/max supply and % unlocked from CoinGecko; no free API gives reliable unlock *dates*, so none are invented.
+> 9. **Spot vs futures volume** shown separately, with a plain note on real buying vs leverage-driven moves.
+> 10. **Simple Roman Urdu mode** toggle with plain-language explanations; the astrology lean now lives in a clearly separated "Entertainment corner", never in the main verdict.
+>
+> Unit tests: `node --test tests/improvements.test.js` (pure logic in `lib/improvements.js`, inlined into `docs/app.js`).
+>
 > Everything below is the original README, unchanged.
 
 A live crypto analysis tool: type any coin and get a bullish % vs bearish %

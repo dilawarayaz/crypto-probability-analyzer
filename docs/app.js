@@ -101,7 +101,7 @@ function levelState(candles){
 // API is geo-blocked in some regions (HTTP 451) and sends no CORS header there.
 // Spot: Binance public data API (data-api.binance.vision, CORS *), Gate.io spot fallback.
 const GATE='https://api.gateio.ws/api/v4';
-const DENYLIST=new Set(['NVDA','NVDAB','TSLA','TSLAB','SPY','QQQ','COIN','MSTR','MSTRB','SOXL','SKHYNIX','OPENAI','WDC','AAPL','MSFT','AMZN','GOOGL','GOOG','META','AMD','INTC','NFLX','BABA','XAU','XAG','WTI','BRENT','USOIL','UKOIL','NATGAS','SPX','NDX','DJI','VIX','EUR','GBP','JPY','SOXS','CL','BZ','MU','EWY','SPCX','SKHY','SNDK','DRAM','ITA','MRVL','HOOD','TQQQ','TQQQX','SQQQ','PLTR','AVGO','ORCL','SMCI','SAMSUNG','GOOGLB','TSM','NAS100']);
+const DENYLIST=new Set(['NVDA','NVDAB','TSLA','TSLAB','SPY','QQQ','COIN','MSTR','MSTRB','SOXL','SKHYNIX','OPENAI','WDC','AAPL','MSFT','AMZN','GOOGL','GOOG','META','AMD','INTC','NFLX','BABA','XAU','XAG','WTI','BRENT','USOIL','UKOIL','NATGAS','SPX','NDX','DJI','VIX','EUR','GBP','JPY','SOXS','CL','BZ','MU','EWY','SPCX','SKHY','SNDK','DRAM','ITA','MRVL','HOOD','TQQQ','TQQQX','SQQQ','PLTR','AVGO','ORCL','SMCI','SAMSUNG','GOOGLB','TSM','NAS100','SNPS','APP','MRNA','COHR','GLW','VKTX','UVXY','BB','CRCL','RDDT','SHOP','UBER','ABNB','PYPL','MARA','RIOT','IREN','CRWV','ARM','DELL','ANET','VRT','LMT','XOM','JPM','WMT','COST','LLY','CRM','ADBE','AMAT','LRCX','KLAC','ASML','QCOM','DDOG','SNOW','MDB','NET','CRWD','PANW','ZS','CDNS','CAT','HON','GE','BA','DIS','VZ','EA','TTWO','RBLX','DKNG','SOFI','AFRM','PINS','SNAP','SPOT','ZM','OKTA','TWLO','PATH','SOUN','IONQ','RGTI','SMR','OKLO','CCJ','MP','FCX','NEM','VALE','RIO','BHP','CLF','NUE','AA','STX','NTAP','FTNT','TEAM','WDAY','ADSK','CVX','GS','BAC','HD','PG','JNJ','UNH','PFE','MRK','ABBV','NOW','INTU','TXN','ADI','DE','CMI','PCAR','DAL','UAL','CCL','MAR','HLT','CMCSA','TMUS','CHTR','EBAY','ETSY','CHWY','CVNA','OPEN','AI','BBAI','QBTS','QUBT','NNE','LEU','UEC','DNN','UUUU','LAC','ALB','SQM','GOLD','AEM','WPM','FNV','AG','HL','CDE','PAAS','MAG','FSM','SVM','BTG','KGC','AU','HMY','GFI','STLD','CENX','ATI','CRS','HWM','APLD','NBIS','HPE','ETN','GEV','RTX','EMR','ITW','MMM','AAL','RCL','LC','UPST','DOCU','RDFN','PSTG','ROP','FTV','ANSS']);
 const STABLES=new Set(['USDC','FDUSD','DAI','TUSD','USDP','PYUSD','USDD','FRAX','LUSD','GUSD','BUSD','USD1','USDE']);
 const isDenied=sym=>DENYLIST.has(sym)||STABLES.has(sym)||/(3L|3S|5L|5S)$/.test(sym);
 async function getJSON(url){const r=await fetch(url);if(!r.ok)throw new Error(r.status+' '+url);return r.json();}
@@ -109,22 +109,27 @@ const _cache=new Map();
 async function cached(key,ttl,fn){const hit=_cache.get(key);if(hit&&Date.now()-hit.t<ttl)return hit.v;const v=await fn();_cache.set(key,{t:Date.now(),v});return v;}
 async function perpTickers(){return cached('perp',60000,async()=>{
   const rows=await getJSON(`${GATE}/futures/usdt/tickers`);const out={};
-  for(const r of rows){const sym=r.contract.replace(/_USDT$/,'');if(isDenied(sym))continue;
-    out[sym]={symbol:sym,price:+r.last,change24h:+r.change_percentage,usdtVolume:+r.volume_24h_quote,coinVolume:+r.volume_24h_base,funding:+r.funding_rate,perp:true};}
+  for(const r of rows){const sym=r.contract.replace(/_USDT$/,'');
+    out[sym]={symbol:sym,price:+r.last,change24h:+r.change_percentage,usdtVolume:+r.volume_24h_quote,coinVolume:+r.volume_24h_base,funding:+r.funding_rate,perp:true,denied:isDenied(sym),tokenized:DENYLIST.has(sym)};}
   return out;});}
 async function spotTickers(){return cached('spot',60000,async()=>{
   try{const rows=await getJSON('https://data-api.binance.vision/api/v3/ticker/24hr');const out={};
-    for(const r of rows){if(!r.symbol.endsWith('USDT'))continue;const sym=r.symbol.slice(0,-4);if(isDenied(sym))continue;
-      out[sym]={symbol:sym,price:+r.lastPrice,change24h:+r.priceChangePercent,usdtVolume:+r.quoteVolume,coinVolume:+r.volume,spot:true,spotSource:'Binance'};}
+    for(const r of rows){if(!r.symbol.endsWith('USDT'))continue;const sym=r.symbol.slice(0,-4);
+      out[sym]={symbol:sym,price:+r.lastPrice,change24h:+r.priceChangePercent,usdtVolume:+r.quoteVolume,coinVolume:+r.volume,spot:true,spotSource:'Binance',denied:isDenied(sym),tokenized:DENYLIST.has(sym)};}
     if(Object.keys(out).length>50)return out;throw new Error('empty');
   }catch(e){const rows=await getJSON(`${GATE}/spot/tickers`);const out={};
-    for(const r of rows){if(!r.currency_pair.endsWith('_USDT'))continue;const sym=r.currency_pair.slice(0,-5);if(isDenied(sym))continue;
-      out[sym]={symbol:sym,price:+r.last,change24h:+r.change_percentage,usdtVolume:+r.quote_volume,coinVolume:+r.base_volume,spot:true,spotSource:'Gate.io (Binance unreachable from this region)'};}
+    for(const r of rows){if(!r.currency_pair.endsWith('_USDT'))continue;const sym=r.currency_pair.slice(0,-5);
+      out[sym]={symbol:sym,price:+r.last,change24h:+r.change_percentage,usdtVolume:+r.quote_volume,coinVolume:+r.base_volume,spot:true,spotSource:'Gate.io (Binance unreachable from this region)',denied:isDenied(sym),tokenized:DENYLIST.has(sym)};}
     return out;}});}
-async function allCoins(){const [perp,spot]=await Promise.all([perpTickers(),spotTickers()]);const map={};
-  for(const s of Object.values(spot))map[s.symbol]={...s};
-  for(const p of Object.values(perp))map[p.symbol]={...(map[p.symbol]||{}),...p,spot:!!(map[p.symbol]&&map[p.symbol].spot),perp:true};
-  return Object.values(map).filter(c=>c.price>0).sort((a,b)=>(b.usdtVolume||0)-(a.usdtVolume||0));}
+async function allCoins(includeDenied){const [perp,spot]=await Promise.all([perpTickers(),spotTickers()]);const map={};
+  for(const s of Object.values(spot))map[s.symbol]={...s,spotVolume:s.usdtVolume,spotChange24h:s.change24h,spotCoinVolume:s.coinVolume};
+  for(const p of Object.values(perp)){const prev=map[p.symbol]||{};
+    map[p.symbol]={...prev,...p,spot:!!prev.spot,perp:true,perpVolume:p.usdtVolume,perpChange24h:p.change24h,
+      spotVolume:prev.spotVolume??null,spotChange24h:prev.spotChange24h??null,spotCoinVolume:prev.spotCoinVolume??null,
+      spotSource:prev.spotSource||null,denied:!!(p.denied||prev.denied),tokenized:!!(p.tokenized||prev.tokenized)};}
+  // Tokenized stocks / stables / leveraged tokens are excluded everywhere by
+  // default; the Revival tab can opt in with its toggle (includeDenied=true).
+  return Object.values(map).filter(c=>c.price>0&&(includeDenied||!c.denied)).sort((a,b)=>(b.usdtVolume||0)-(a.usdtVolume||0));}
 async function coinsData(){return{coins:await allCoins(),note:'Binance spot USDT pairs via Binance public data API (Gate.io spot fallback where Binance is unreachable) plus USDT perpetuals mirrored via Gate.io, fetched live in your browser. Stock/index/commodity contracts filtered by denylist — a few can still slip through.'};}
 async function candles(symbol,interval,limit=200){
   try{const rows=await getJSON(`${GATE}/futures/usdt/candlesticks?contract=${symbol}_USDT&interval=${interval}&limit=${limit}`);
@@ -309,7 +314,8 @@ function earlyList(rows){
 }
 const EARLY_RULES='Early activity: dead/quiet listed coins (quiet baseline up to ~$5M/day) watched on 15m candles for first activity before they reach the top gainers — latest forming/just-closed 15m volume vs the coin\'s own quiet 15m average (median of ~20h of prior candles), volume acceleration across consecutive candles, and whale-size single-candle notional. Whale-size is a volume proxy only; public APIs do not identify wallets, so it is not verified whale-wallet tracking. Stage: Early = 24h move under +10%, Waking = +10% to +15%, Gainer (late) = +15% or top-15 gainer. Early score 0-100 blends spike size, acceleration, prior quietness, small price move so far, and whale-size volume. Detection runs automatically every 10 minutes while the app/page is open (first check on page load).';
 
-async function revivalScanRaw(){const coins=await allCoins();
+async function revivalScanRaw(){const showTok=(()=>{try{return localStorage.getItem('showTokenized')==='1';}catch(e){return false;}})();
+  const coins=await allCoins(showTok);
   const earlySel=earlyCandidates(coins);
   const earlyRows=await mapLimit(earlySel.pool,8,async c=>{const d=await candles(c.symbol,'15m',120);
     const r=scoreEarly(c,d.candles,earlySel.gainRank.get(c.symbol));
@@ -1078,8 +1084,8 @@ function liqRiskHtml(r){
 // Tabs
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));
-  ['analyzer','levels','scan','revival','deep','liquidation','coins'].forEach(t=>$('#tab-'+t).hidden=t!==b.dataset.tab);
-  if(b.dataset.tab==='levels')loadLevels();if(b.dataset.tab==='scan')loadScan();if(b.dataset.tab==='revival')loadRevival(false);if(b.dataset.tab==='coins')loadCoins();});
+  ['analyzer','levels','scan','revival','deep','liquidation','coins','mytools'].forEach(t=>$('#tab-'+t).hidden=t!==b.dataset.tab);
+  if(b.dataset.tab==='levels')loadLevels();if(b.dataset.tab==='scan')loadScan();if(b.dataset.tab==='revival')loadRevival(false);if(b.dataset.tab==='coins')loadCoins();if(b.dataset.tab==='mytools')renderMyTools();});
 
 // Analyzer
 let recent=safeParse('recent',['BTC']);if(!Array.isArray(recent))recent=['BTC'];
@@ -1109,7 +1115,8 @@ async function runAnalyze(sym){
     <div><h3>Bearish ladder — chance of reaching</h3><table><tr><th>Price</th><th>Chance</th><th>Basis</th></tr>${ladder(d.ladderDown,'neg')}</table></div></div>
     <h3>Signals (${d.signals.length})</h3><table><tr><th>Signal</th><th>Lean</th><th>Detail</th></tr>
     ${d.signals.map(s=>`<tr><td>${esc(s.name)}</td><td class="${s.vote>0.1?'pos':s.vote<-0.1?'neg':''}">${s.vote>0.1?'Bullish':s.vote<-0.1?'Bearish':'Neutral'}</td><td>${esc(s.detail)}</td></tr>`).join('')}</table>
-    <p class="sub">${esc(d.disclaimer)}</p>`;
+    <p class="sub">${esc(d.disclaimer)}</p><div id="analyzer-extra"></div>`;
+    afterAnalyze(d);
   }catch(e){$('#result').textContent='Error: '+e.message;}
 }
 $('#analyze-form').onsubmit=e=>{e.preventDefault();runAnalyze();};
@@ -1194,8 +1201,6 @@ function renderDeep(d){
   ${summaryBox([`<b class="${leanInfo(e.bullishPct).cls}">${leanInfo(e.bullishPct).text}</b> — the evidence-based score is ${e.bullishPct}% bullish vs ${e.bearishPct}% bearish.`,...keyLevelsItems(d),`Invalidation level: <b>${fmt(d.invalidationLevel)}</b> — a closed 4h candle below it invalidates the bullish side of this read.`,'The combined view below adds a small experimental astrology lean (10%). That part is entertainment, not evidence — base any decision on the evidence score, and only risk money you can afford to lose.'])}
   ${bar('Evidence-based probability (technical + volume + funding + market context)',e.bullishPct)}
   <p class="hint">In plain words: of all the technical, volume and funding evidence combined, ${e.bullishPct}% points up and ${e.bearishPct}% points down. It is an estimate, not a guarantee.</p>
-  ${bar('Combined view — 90% evidence + 10% astrological lean (experimental)',d.combined.bullishPct)}
-  <p class="sub">${esc(d.combined.formula)}</p>
   <p>Invalidation level: <b>${fmt(d.invalidationLevel)}</b> — ${esc(d.invalidationNote)}</p>
   <button type="button" id="deep-copy">Copy result summary</button>
   <button type="button" id="deep-share">Share result</button>
@@ -1238,8 +1243,11 @@ function renderDeep(d){
   <p class="sub">${esc(d.news.note)}</p>
   <p>${d.news.links.map(l=>`<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)}</a>`).join(' · ')}</p>
 
+  <div id="deep-extra"></div>
   <div class="astro-box">
-  <h3>Astrological calculations — experimental, for entertainment only — not evidence</h3>
+  <h3>🎭 Entertainment corner — astrological calculations (not evidence)</h3>
+  ${bar('Combined view — 90% evidence + 10% astrological lean (experimental)',d.combined.bullishPct)}
+  <p class="sub">${esc(d.combined.formula)}</p>
   <p><b>Astrology has no scientific evidence for predicting markets.</b> This lean is shown separately and capped at 10% of the combined view. It does not guarantee success.</p>
   ${bar('Astrological lean (separate, experimental)',a.leanBullishPct)}
   <p class="sub">${esc(a.score.method)} ${esc(a.accuracyNote)}</p>
@@ -1267,6 +1275,7 @@ function renderDeep(d){
 
   <h3>Risks</h3><ul>${d.risks.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>
   <p class="sub">${esc(d.disclaimer)}</p>`;
+  afterDeep(d);
   const copyBtn=$('#deep-copy');
   if(copyBtn)copyBtn.onclick=async()=>{
     try{await navigator.clipboard.writeText(lastDeepText);copyBtn.textContent='Copied ✅';}
@@ -1300,7 +1309,7 @@ function revivalTable(title,rows,full){
   if(!rows.length)return `<h3>${title} (0)</h3><p>None right now.</p>`;
   return `<h3>${title} (${rows.length})</h3><table class="revival"><tr><th>Coin</th><th>Price</th><th>24h</th><th>Volume (USDT / coin)</th><th>Volume surge</th><th>Recent high</th>${full?'<th>Revival score</th><th>Reasons</th>':''}</tr>
   ${rows.map(r=>`<tr><td><a href="#" onclick="analyze('${esc(r.symbol)}');return false">${esc(r.symbol)}</a> ${r.perp?'<span class="badge">PERP</span>':''} ${r.spot?'<span class="badge">SPOT</span>':''}<br><span class="sub">gainer #${r.gainRank??'—'}</span></td>
-  <td>${fmt(r.price)}</td><td class="${r.change24h>=0?'pos':'neg'}">${r.change24h==null?'—':'+'+r.change24h.toFixed(2)+'%'}</td>
+  <td>${fmt(r.price)}${firstSeenHtml(r)}</td><td class="${r.change24h>=0?'pos':'neg'}">${r.change24h==null?'—':'+'+r.change24h.toFixed(2)+'%'}</td>
   <td>${money(r.usdtVolume)}<br><span class="sub">${r.coinVolume==null?'—':Number(r.coinVolume).toLocaleString(undefined,{maximumFractionDigits:0})} ${r.symbol}</span></td>
   <td>${r.volumeMultiple==null?'—':'<b>'+r.volumeMultiple+'×</b> prior avg'}${full&&r.priorAvgDailyVolume!=null?`<br><span class="sub">was ~${money(r.priorAvgDailyVolume)}/day</span>`:''}</td>
   <td>${r.isNewRecentHigh?'<span class="pos"><b>New recent high</b></span>':r.distanceToRecentHighPct==null?'—':Math.abs(r.distanceToRecentHighPct).toFixed(1)+'% below recent high'}</td>
@@ -1312,7 +1321,7 @@ function earlyTable(rows){
   <p class="sub">First 15m volume/activity in dead or quiet coins, before the top gainers page. Whale-size = one 15m candle with whale-size notional vs the coin's quiet average (volume proxy only, not verified whale-wallet tracking).</p>
   <table class="revival"><tr><th>Coin</th><th>Stage</th><th>Price</th><th>Move so far</th><th>15m volume spike</th><th>Volume (USDT / coin)</th><th>Early score</th><th>Reasons</th></tr>
   ${rows.map(r=>`<tr><td><a href="#" onclick="analyze('${esc(r.symbol)}');return false">${esc(r.symbol)}</a> ${r.perp?'<span class="badge">PERP</span>':''} ${r.spot?'<span class="badge">SPOT</span>':''}${r.whaleSize?'<br><span class="badge">WHALE-SIZE VOLUME</span>':''}</td>
-  <td><b>${esc(r.stage)}</b></td><td>${fmt(r.price)}</td>
+  <td><b>${esc(r.stage)}</b></td><td>${fmt(r.price)}${firstSeenHtml(r)}</td>
   <td class="${r.change24h>=0?'pos':'neg'}">${r.change24h==null?'—':(r.change24h>=0?'+':'')+r.change24h.toFixed(2)+'%'} 24h<br><span class="sub">${r.move1hPct>=0?'+':''}${r.move1hPct}% last hour</span></td>
   <td><b>${r.spikeMultiple}×</b> quiet 15m avg<br><span class="sub">peak candle ${money(r.peakCandleUsdt)} · was ~${money(r.quietBaseline15mUsdt)}/15m (~${money(r.priorDailyEstUsdt)}/day)</span></td>
   <td>${money(r.usdtVolume)}<br><span class="sub">${r.coinVolume==null?'—':Number(r.coinVolume).toLocaleString(undefined,{maximumFractionDigits:0})} ${r.symbol}</span></td>
@@ -1320,7 +1329,9 @@ function earlyTable(rows){
   <td>${(r.reasons||[]).map(esc).join('<br>')}</td></tr>`).join('')}</table>`;
 }
 function renderRevival(d){
-  $('#revival').innerHTML=`<p class="sub">${esc(d.rules)} Early-scanned ${d.earlyScanned??'—'} quiet coins and ${d.scanned} revival candidates from ${d.listed} listed. ${esc(d.note||'')}</p>`+
+  tagFirstSeen(d);
+  $('#revival').innerHTML=`<p class="sub">${esc(d.rules)} Early-scanned ${d.earlyScanned??'—'} quiet coins and ${d.scanned} revival candidates from ${d.listed} listed. ${esc(d.note||'')}</p>
+  <p class="hint"><b>EARLY</b> = coin first appeared in this list before a +10% 24h move (caught before the pump). <b>LATE</b> = it had already risen over +10% when first seen here (like Binance top gainers). First-seen time and move since first appearance are saved in your browser.</p>`+
     earlyTable(d.early)+
     revivalTable('Dead coin revival — quiet coins suddenly getting volume + hype',d.revival,true)+
     revivalTable('Top gainers (24h)',d.topGainers,false);
@@ -1599,6 +1610,612 @@ async function fetchLivePrice(sym){
   if(c&&c.price>0)return c.price;
   throw new Error('coin not in Binance/Gate.io USDT listings');
 }
+
+
+// ---- Improvements (fork additions): track record, early/late first-seen,
+// tokenized-stock toggle, derivatives (OI/L-S/liquidation estimate), risk
+// score, alerts + Telegram webhook, paper trading, unlock summary,
+// spot-vs-futures volume, simple Roman Urdu mode. Pure logic mirrors
+// lib/improvements.js (unit-tested there). Free public APIs + localStorage
+// only; unavailable data is labelled unavailable, never invented. ----
+const _clampImp = (x, a, b) => Math.max(a, Math.min(b, x));
+
+// ---- 3. Tokenized stocks / non-crypto instruments ----
+// Symbols of tokenized US stocks, ETFs, indices and commodities that trade
+// on crypto venues. They pollute revival/gainer lists (e.g. SNPS, APP,
+// MRNA, COHR seen in live scans). A toggle in the UI can show them again.
+const TOKENIZED = new Set([
+  'NVDA','NVDAB','TSLA','TSLAB','SPY','QQQ','COIN','MSTR','MSTRB','SOXL','SOXS',
+  'SKHYNIX','OPENAI','WDC','AAPL','MSFT','AMZN','GOOGL','GOOG','GOOGLB','META',
+  'AMD','INTC','NFLX','BABA','XAU','XAG','WTI','BRENT','USOIL','UKOIL','NATGAS',
+  'SPX','NDX','DJI','VIX','EUR','GBP','JPY','CL','BZ','MU','EWY','SPCX','SKHY',
+  'SNDK','DRAM','ITA','MRVL','HOOD','TQQQ','TQQQX','SQQQ','PLTR','AVGO','ORCL',
+  'SMCI','SAMSUNG','TSM','NAS100',
+  // added after live revival scans surfaced them (2026-12)
+  'SNPS','APP','MRNA','COHR','GLW','VKTX','UVXY','BB','CRCL','RDDT','SHOP',
+  'UBER','ABNB','PYPL','MARA','RIOT','IREN','CRWV','ARM','DELL','ANET','VRT',
+  'LMT','XOM','JPM','WMT','COST','LLY','CRM','ADBE','AMAT','LRCX','KLAC',
+  'ASML','QCOM','DDOG','SNOW','MDB','NET','CRWD','PANW','ZS','CDNS','CAT',
+  'HON','GE','BA','DIS','VZ','EA','TTWO','RBLX','DKNG','SOFI','AFRM','PINS',
+  'SNAP','SPOT','ZM','OKTA','TWLO','PATH','SOUN','IONQ','RGTI','SMR','OKLO',
+  'CCJ','MP','FCX','NEM','VALE','RIO','BHP','CLF','NUE','AA','STX','NTAP',
+  'FTNT','TEAM','WDAY','ADSK','CVX','GS','BAC','HD','PG','JNJ','UNH','PFE',
+  'MRK','ABBV','NOW','INTU','TXN','ADI','DE','CMI','PCAR','DAL','UAL','CCL',
+  'MAR','HLT','CMCSA','TMUS','CHTR','EBAY','ETSY','CHWY','CVNA','OPEN','Z',
+  'AI','BBAI','QBTS','QUBT','NNE','LEU','UEC','DNN','UUUU','LAC','ALB','SQM',
+  'GOLD','AEM','WPM','FNV','AG','HL','CDE','PAAS','MAG','FSM','SVM','BTG',
+  'KGC','AU','HMY','GFI','X','STLD','CENX','ATI','CRS','HWM','APLD','NBIS',
+  'HPE','ETN','GEV','RTX','EMR','ITW','MMM','AAL','RCL','U','DKNG','LC','UPST',
+  'DOCU','RDFN','PSTG','ROP','FTV','ANSS','ANET','VRT','SMCI',
+]);
+const STABLECOINS = new Set(['USDC','FDUSD','DAI','TUSD','USDP','PYUSD','USDD','FRAX','LUSD','GUSD','BUSD','USD1','USDE']);
+function isTokenized(sym) {
+  if (!sym) return false;
+  return TOKENIZED.has(sym) || /(3L|3S|5L|5S)$/.test(sym);
+}
+function isStablecoin(sym) { return STABLECOINS.has(sym); }
+
+// ---- 1. Track record: score a recorded direction call after 24h ----
+// call: {symbol, t (ms), price, bullish (0-100)}; direction = bullish>=50.
+// Move within ±0.5% = FLAT (excluded from hit rate).
+function scoreCall(call, priceNow, nowMs) {
+  if (!call || !(call.price > 0) || !(priceNow > 0)) return { result: 'PENDING', movePct: null };
+  const ageMs = (nowMs || Date.now()) - call.t;
+  const movePct = +(((priceNow / call.price) - 1) * 100).toFixed(2);
+  if (ageMs < 24 * 3600 * 1000) return { result: 'PENDING', movePct };
+  if (Math.abs(movePct) <= 0.5) return { result: 'FLAT', movePct };
+  const bullishCall = call.bullish >= 50;
+  const rose = movePct > 0;
+  return { result: bullishCall === rose ? 'HIT' : 'MISS', movePct };
+}
+// Calibration: group scored calls by the bullish % the tool stated and show
+// how often price actually rose. Buckets with no calls report count 0.
+function calibrationStats(calls) {
+  const buckets = [
+    { label: '70%+ bullish', min: 70, max: 101 },
+    { label: '60–69% bullish', min: 60, max: 70 },
+    { label: '50–59% bullish', min: 50, max: 60 },
+    { label: '40–49% bullish', min: 40, max: 50 },
+    { label: '30–39% bullish', min: 30, max: 40 },
+    { label: 'Under 30% bullish', min: 0, max: 30 },
+  ].map(b => ({ ...b, count: 0, rose: 0, fell: 0, flat: 0, rosePct: null }));
+  let hits = 0, misses = 0, flats = 0, pending = 0;
+  for (const c of calls || []) {
+    if (!c.result || c.result === 'PENDING') { pending++; continue; }
+    if (c.result === 'HIT') hits++; else if (c.result === 'MISS') misses++; else flats++;
+    const b = buckets.find(x => c.bullish >= x.min && c.bullish < x.max);
+    if (!b) continue;
+    b.count++;
+    if (c.movePct > 0.5) b.rose++; else if (c.movePct < -0.5) b.fell++; else b.flat++;
+  }
+  for (const b of buckets) {
+    const decided = b.rose + b.fell;
+    b.rosePct = decided ? Math.round((b.rose / decided) * 100) : null;
+  }
+  const decided = hits + misses;
+  return {
+    total: (calls || []).length, hits, misses, flats, pending,
+    hitRatePct: decided ? Math.round((hits / decided) * 100) : null,
+    buckets,
+  };
+}
+
+// ---- 2. Revival early/late tag from 24h move at first appearance ----
+function earlyLateTag(change24hAtFirstSeen) {
+  if (change24hAtFirstSeen == null || !isFinite(change24hAtFirstSeen)) return 'UNKNOWN';
+  return change24hAtFirstSeen > 10 ? 'LATE' : 'EARLY';
+}
+function sinceFirstSeenPct(firstPrice, priceNow) {
+  if (!(firstPrice > 0) || !(priceNow > 0)) return null;
+  return +(((priceNow / firstPrice) - 1) * 100).toFixed(2);
+}
+
+// ---- 5. Per-coin risk score from free public data ----
+// Components (each 0-100, higher = riskier): FDV/market-cap overhang,
+// locked supply share, thin liquidity (24h volume vs market cap),
+// volatility (ATR % of price), funding extremity. Missing inputs are
+// skipped and listed — never guessed. Holder concentration is NOT
+// included: free public APIs do not provide it.
+function riskScore(input) {
+  const { fdv, marketCap, circulating, maxSupply, volume24h, atrPct, funding } = input || {};
+  const components = [];
+  const add = (name, score, detail) => components.push({ name, score: Math.round(_clampImp(score, 0, 100)), detail });
+  if (fdv > 0 && marketCap > 0) {
+    const ratio = fdv / marketCap;
+    add('FDV / market cap (unlock overhang)', (ratio - 1) * 45,
+      `FDV is ${ratio.toFixed(2)}× market cap — future unlocks can dilute holders`);
+  }
+  if (circulating > 0 && maxSupply > 0) {
+    const lockedPct = Math.max(0, (1 - circulating / maxSupply) * 100);
+    add('Locked / unreleased supply', lockedPct,
+      `${lockedPct.toFixed(1)}% of max supply is not yet circulating`);
+  }
+  if (volume24h >= 0 && marketCap > 0) {
+    const liqPct = (volume24h / marketCap) * 100;
+    add('Liquidity (24h volume vs market cap)', 100 - liqPct * 4,
+      `24h volume is ${liqPct.toFixed(2)}% of market cap${liqPct < 2 ? ' — thin, exits can move price' : ''}`);
+  }
+  if (atrPct != null && isFinite(atrPct)) {
+    add('Volatility (ATR % of price)', atrPct * 9,
+      `Typical 4h swing is ${Number(atrPct).toFixed(2)}% of price`);
+  }
+  if (funding != null && isFinite(funding)) {
+    const f8h = Math.abs(funding) * 100; // % per funding interval as reported
+    add('Funding extremity', f8h * 350,
+      `Funding ${f8h.toFixed(4)}% — ${f8h > 0.1 ? 'extremely crowded positioning' : f8h > 0.03 ? 'crowded positioning' : 'positioning looks normal'}`);
+  }
+  if (!components.length) return { score: null, label: 'Unknown', components,
+    note: 'Not enough free public data to score risk for this coin.' };
+  const score = Math.round(components.reduce((s, c) => s + c.score, 0) / components.length);
+  const label = score >= 65 ? 'High' : score >= 40 ? 'Medium' : 'Low';
+  return { score, label, components,
+    note: 'Based only on free public data (supply, liquidity, volatility, funding). Holder concentration needs on-chain data that free APIs do not provide, so it is not included — check top wallets on a block explorer for that.' };
+}
+
+// ---- 8. Unlock summary from CoinGecko-shaped supply data ----
+// No free API gives a reliable unlock *schedule* for most coins, so this
+// only summarises circulating vs total/max and says so honestly.
+function unlockInfo(f) {
+  if (!f || !(f.circulatingSupply > 0)) {
+    return { available: false,
+      note: 'Unlock schedule not available in free public data for this coin — not invented. Check the project docs / token unlock calendars before trusting a pump.' };
+  }
+  const circ = f.circulatingSupply;
+  const max = f.maxSupply > 0 ? f.maxSupply : (f.totalSupply > 0 ? f.totalSupply : null);
+  const pctUnlocked = max ? +((circ / max) * 100).toFixed(1) : null;
+  const fdvRatio = (f.fullyDilutedValuation > 0 && f.marketCap > 0)
+    ? +(f.fullyDilutedValuation / f.marketCap).toFixed(2) : null;
+  return {
+    available: true, circulating: circ, total: f.totalSupply || null,
+    max: f.maxSupply || null, pctUnlocked, fdvRatio,
+    note: 'Free public data gives circulating vs total/max supply only — no reliable unlock dates/schedule, so none are shown. ' +
+      (pctUnlocked != null && pctUnlocked < 50
+        ? `Only ${pctUnlocked}% is circulating: large future unlocks are a dilution/dump risk.`
+        : 'Most supply is already circulating, so unlock overhang is smaller.'),
+  };
+}
+
+// ---- 4. Estimated liquidation clusters ----
+// Free APIs do not publish real liquidation maps. This is a transparent
+// estimate: if open interest were spread over common leverage tiers, the
+// liquidation prices of those tiers sit roughly 1/leverage away from entry.
+// Labelled as an estimate everywhere it is shown.
+function liquidationClusters(price, openInterestUsdt) {
+  if (!(price > 0)) return null;
+  const tiers = [5, 10, 20, 25, 50];
+  const weights = [0.15, 0.3, 0.3, 0.15, 0.1]; // assumed OI share per tier
+  const mk = (dir) => tiers.map((lev, i) => ({
+    leverage: lev,
+    price: +(price * (dir > 0 ? 1 + 1 / lev : 1 - 1 / lev)).toPrecision(6),
+    estUsdt: openInterestUsdt > 0 ? Math.round(openInterestUsdt * weights[i] / 2) : null,
+  }));
+  return {
+    longLiquidationsBelow: mk(-1),   // longs get liquidated if price falls here
+    shortLiquidationsAbove: mk(1),   // shorts get liquidated if price rises here
+    note: 'Estimate only: free APIs do not publish real liquidation maps. Levels assume open interest spread over common leverage tiers (5×–50×), split evenly long/short. Real clusters differ.',
+  };
+}
+
+// ---- 7. Paper trading P&L ----
+function paperPnl(trade, priceNow) {
+  if (!trade || !(trade.entry > 0) || !(priceNow > 0) || !(trade.sizeUsdt > 0)) return null;
+  const lev = _clampImp(+trade.leverage || 1, 1, 125);
+  const movePct = ((priceNow / trade.entry) - 1) * 100;
+  const dirMove = trade.side === 'short' ? -movePct : movePct;
+  const pnlUsdt = trade.sizeUsdt * (dirMove / 100) * lev;
+  // Isolated-margin style cap: cannot lose more than the margin posted.
+  const capped = Math.max(pnlUsdt, -trade.sizeUsdt);
+  return {
+    movePct: +movePct.toFixed(2),
+    pnlUsdt: +capped.toFixed(2),
+    pnlPctOfMargin: +((capped / trade.sizeUsdt) * 100).toFixed(2),
+    liquidated: pnlUsdt <= -trade.sizeUsdt,
+  };
+}
+function paperStats(trades) {
+  const closed = (trades || []).filter(t => t.closed && t.pnlUsdt != null);
+  const wins = closed.filter(t => t.pnlUsdt > 0).length;
+  return {
+    open: (trades || []).filter(t => !t.closed).length,
+    closed: closed.length, wins,
+    winRatePct: closed.length ? Math.round((wins / closed.length) * 100) : null,
+    totalPnlUsdt: +closed.reduce((s, t) => s + t.pnlUsdt, 0).toFixed(2),
+  };
+}
+
+// ---- 6. Price alert trigger check ----
+function alertTriggered(alert, priceNow) {
+  if (!alert || alert.triggered || !(priceNow > 0) || !(alert.level > 0)) return false;
+  return alert.dir === 'below' ? priceNow <= alert.level : priceNow >= alert.level;
+}
+function fundingExtreme(funding, thresholdPct) {
+  if (funding == null || !isFinite(funding)) return false;
+  return Math.abs(funding) * 100 >= (thresholdPct || 0.1);
+}
+
+// ---- Simple / Roman Urdu mode ----
+let LANG=(()=>{try{return localStorage.getItem('lang')||'en';}catch(e){return 'en';}})();
+const T=(en,ur)=>LANG==='ur'?ur:en;
+function applyLang(){
+  const b=$('#lang-toggle');if(b)b.textContent=LANG==='ur'?'English mode':'Simple Urdu mode';
+  document.querySelectorAll('[data-en]').forEach(el=>{el.textContent=LANG==='ur'?el.dataset.ur:el.dataset.en;});
+}
+const langBtn=$('#lang-toggle');
+if(langBtn)langBtn.onclick=()=>{LANG=LANG==='ur'?'en':'ur';try{localStorage.setItem('lang',LANG);}catch(e){}applyLang();renderMyTools();};
+const URDU_HINTS=`<div class="summary"><h3>Asan Urdu mein samjhein</h3><ul>
+<li><b>Bullish %</b> — indicators kitna upar ki taraf ishara kar rahe hain. Ye guarantee nahi, sirf andaza hai.</li>
+<li><b>RSI</b> — kharidari vs bikwali ka pressure. 70 se upar = overbought (price zyada khinch gaya), 30 se neeche = oversold.</li>
+<li><b>Funding</b> — long walay (upar ki bet) short walon ko pay karte hain jab funding positive ho. Zyada funding = longs bheed mein hain, girawat tez ho sakti hai.</li>
+<li><b>ADX</b> — trend kitna mazboot hai, chahe upar ho ya neeche.</li>
+<li><b>ATR</b> — aam candle ka size. ATR zyada = bare aur tez moves, zyada risk.</li>
+<li><b>Ladder</b> — kis price level tak pohanchne ka kitna chance hai (volatility par mabni andaza).</li>
+<li><b>Evidence %</b> — tamam technical saboot mila kar score. Astrology wala hissa sirf entertainment hai, saboot nahi.</li>
+<li><b>Open Interest</b> — futures mein kul kitna paisa phansa hai. OI zyada + funding extreme = squeeze ka risk.</li>
+<li><b>Spot vs Futures volume</b> — spot asal kharidari hai, futures leverage hai. Sirf futures volume wala pump kamzor hota hai.</li>
+</ul></div>`;
+
+// ---- Derivatives data: Binance futures public API, Gate.io fallback ----
+async function derivativesData(symbol){
+  const out={symbol,source:null,openInterestUsdt:null,oiChange24hPct:null,
+    longShortRatio:null,topTraderRatio:null,longUsers:null,shortUsers:null,note:''};
+  // Binance (free, no key; geo-blocked in some regions -> graceful fallback)
+  try{
+    const [oi,ls,top,hist]=await Promise.all([
+      getJSON(`https://fapi.binance.com/fapi/v1/openInterest?symbol=${symbol}USDT`),
+      getJSON(`https://fapi.binance.com/futures/data/globalLongShortAccountRatio?symbol=${symbol}USDT&period=1h&limit=1`).catch(()=>null),
+      getJSON(`https://fapi.binance.com/futures/data/topLongShortAccountRatio?symbol=${symbol}USDT&period=1h&limit=1`).catch(()=>null),
+      getJSON(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${symbol}USDT&period=1h&limit=25`).catch(()=>null),
+    ]);
+    const coins=await allCoins().catch(()=>[]);
+    const meta=coins.find(c=>c.symbol===symbol);
+    if(oi&&+oi.openInterest>0&&meta)out.openInterestUsdt=Math.round(+oi.openInterest*meta.price);
+    if(Array.isArray(ls)&&ls[0])out.longShortRatio=+ls[0].longShortRatio;
+    if(Array.isArray(top)&&top[0])out.topTraderRatio=+top[0].longShortRatio;
+    if(Array.isArray(hist)&&hist.length>1){
+      const first=+hist[0].sumOpenInterestValue,lastV=+hist[hist.length-1].sumOpenInterestValue;
+      if(first>0)out.oiChange24hPct=+(((lastV/first)-1)*100).toFixed(2);
+    }
+    if(out.openInterestUsdt||out.longShortRatio)out.source='Binance futures public API';
+  }catch(e){/* fall through to Gate */}
+  if(!out.source){
+    try{
+      const g=await openInterest(symbol);
+      if(g){out.openInterestUsdt=g.usdtApprox;out.longUsers=g.longUsers;out.shortUsers=g.shortUsers;
+        if(g.longUsers&&g.shortUsers)out.longShortRatio=+(g.longUsers/g.shortUsers).toFixed(3);
+        out.source='Gate.io perpetuals (Binance futures unreachable from this region)';}
+    }catch(e){}
+  }
+  if(!out.source)out.note='Derivatives data unavailable from free public APIs for this coin right now — not invented.';
+  return out;
+}
+function derivativesHtml(dv,price,funding){
+  if(!dv||!dv.source)return `<h3>${T('Derivatives — open interest, long/short, liquidations','Derivatives — open interest, long/short, liquidations')}</h3>
+    <p class="sub">${esc(dv?dv.note:'Unavailable.')}</p>`;
+  const lsTxt=dv.longShortRatio!=null
+    ?`${dv.longShortRatio} (${dv.longShortRatio>1?'more long accounts than short':dv.longShortRatio<1?'more short accounts than long':'balanced'})`:'—';
+  const clusters=liquidationClusters(price,dv.openInterestUsdt);
+  const clusterRows=rows=>rows.map(r=>`<tr><td>${r.leverage}×</td><td>${fmt(r.price)}</td><td>${r.estUsdt!=null?money(r.estUsdt):'—'}</td></tr>`).join('');
+  return `<h3>${T('Derivatives — open interest, long/short, liquidations','Derivatives — open interest, long/short, liquidations')}</h3>
+  <p>Open interest: <b>${dv.openInterestUsdt!=null?money(dv.openInterestUsdt):'—'}</b>${dv.oiChange24hPct!=null?` (<span class="${dv.oiChange24hPct>=0?'pos':'neg'}">${dv.oiChange24hPct>=0?'+':''}${dv.oiChange24hPct}%</span> vs ~24h ago)`:''}
+  · Long/short account ratio: <b>${lsTxt}</b>${dv.topTraderRatio!=null?` · Top traders ratio: <b>${dv.topTraderRatio}</b>`:''}
+  ${dv.longUsers!=null?` · Long users ${Number(dv.longUsers).toLocaleString()} / Short users ${Number(dv.shortUsers).toLocaleString()}`:''}
+  · Funding: <b>${funding==null?'—':(funding*100).toFixed(4)+'%'}</b>${fundingExtreme(funding)?' <span class="neg"><b>EXTREME — crowded positioning, squeeze risk</b></span>':''}</p>
+  <p class="sub">Source: ${esc(dv.source)}. ${T('Rising OI + extreme funding = leveraged crowd; a move against them can cascade through liquidations.','OI barhna + funding extreme = leverage ki bheed; ulta move liquidations ka silsila chala sakta hai.')}</p>
+  ${clusters?`<div class="grid"><div><h4>Estimated long-liquidation zones below</h4>
+    <table><tr><th>Leverage tier</th><th>Price</th><th>Est. OI</th></tr>${clusterRows(clusters.longLiquidationsBelow)}</table></div>
+  <div><h4>Estimated short-liquidation zones above</h4>
+    <table><tr><th>Leverage tier</th><th>Price</th><th>Est. OI</th></tr>${clusterRows(clusters.shortLiquidationsAbove)}</table></div></div>
+  <p class="sub">${esc(clusters.note)}</p>`:''}`;
+}
+function riskUnlockHtml(fund,meta,atrPct){
+  const risk=riskScore({fdv:fund?fund.fullyDilutedValuation:null,marketCap:fund?fund.marketCap:null,
+    circulating:fund?fund.circulatingSupply:null,maxSupply:fund?fund.maxSupply:null,
+    volume24h:fund?fund.totalVolume24h:(meta?meta.usdtVolume:null),atrPct,
+    funding:meta?meta.funding:null});
+  const unlock=unlockInfo(fund);
+  const riskCls=risk.label==='High'?'neg':risk.label==='Medium'?'':'pos';
+  return `<h3>${T('Risk score & unlocks','Risk score aur unlocks')}</h3>
+  <p>${T('Risk score','Risk score')}: <b class="${riskCls}">${risk.score==null?'Unknown':risk.score+'/100 — '+risk.label+' risk'}</b></p>
+  ${risk.components.length?`<table><tr><th>Component</th><th>Risk</th><th>Detail</th></tr>
+    ${risk.components.map(c=>`<tr><td>${esc(c.name)}</td><td>${c.score}/100</td><td>${esc(c.detail)}</td></tr>`).join('')}</table>`:''}
+  <p class="sub">${esc(risk.note)}</p>
+  <h4>${T('Unlock / supply','Unlock / supply')}</h4>
+  ${unlock.available?`<p>Circulating: <b>${Number(unlock.circulating).toLocaleString(undefined,{maximumFractionDigits:0})}</b>
+    ${unlock.total?` · Total: <b>${Number(unlock.total).toLocaleString(undefined,{maximumFractionDigits:0})}</b>`:''}
+    ${unlock.max?` · Max: <b>${Number(unlock.max).toLocaleString(undefined,{maximumFractionDigits:0})}</b>`:''}
+    ${unlock.pctUnlocked!=null?` · <b>${unlock.pctUnlocked}% unlocked</b>`:''}
+    ${unlock.fdvRatio!=null?` · FDV/market cap: <b>${unlock.fdvRatio}×</b>`:''}</p>`:''}
+  <p class="sub">${esc(unlock.note)}</p>`;
+}
+function spotFuturesHtml(meta){
+  if(!meta)return '';
+  const spot=meta.spotVolume,perp=meta.perpVolume;
+  if(spot==null&&perp==null)return '';
+  const total=(spot||0)+(perp||0);
+  const spotPct=total?Math.round((spot||0)/total*100):null;
+  const verdict=spotPct==null?'':spotPct>=40
+    ?T('Healthy spot share — real buying is a big part of this volume.','Spot ka hissa acha hai — asal kharidari volume ka bara hissa hai.')
+    :spotPct>=15?T('Mostly futures volume — leverage is driving this move more than spot buying.','Zyada tar futures volume hai — move leverage se chal raha hai, spot kharidari se kam.')
+    :T('Almost all futures volume, very little spot — leverage-driven move, fragile if longs unwind.','Taqreeban sara futures volume hai, spot bohat kam — leverage wala move hai, longs nikle to tez girawat aa sakti hai.');
+  return `<h3>${T('Spot vs futures volume (24h)','Spot vs futures volume (24h)')}</h3>
+  <p>Spot volume: <b>${spot!=null?money(spot):'—'}</b>${meta.spotSource?` <span class="sub">(${esc(meta.spotSource)})</span>`:''}
+  · Futures/perp volume: <b>${perp!=null?money(perp):'—'}</b>
+  ${spotPct!=null?` · Spot share: <b>${spotPct}%</b>`:''}</p>
+  <p class="hint">${verdict}</p>`;
+}
+async function extraPanels(symbol,price,meta,atrPct){
+  const [dv,fund]=await Promise.all([derivativesData(symbol).catch(()=>null),
+    fundamentals(symbol).catch(()=>null)]);
+  return (LANG==='ur'?URDU_HINTS:'')+derivativesHtml(dv,price,meta?meta.funding:null)
+    +spotFuturesHtml(meta)+riskUnlockHtml(fund,meta,atrPct)
+    +paperQuickHtml(symbol,price)+priceAlertQuickHtml(symbol,price);
+}
+async function afterAnalyze(d){
+  recordCall(d.symbol,d.price,d.bullish,'Analyzer '+d.timeframe);
+  const el=$('#analyzer-extra');if(!el)return;
+  el.innerHTML='<p class="sub">Loading derivatives, risk score, unlocks…</p>';
+  try{el.innerHTML=await extraPanels(d.symbol,d.price,d.meta,d.price?d.atr/d.price*100:null);}
+  catch(e){el.innerHTML='<p class="sub">Extra panels unavailable: '+esc(e.message)+'</p>';}
+}
+async function afterDeep(d){
+  recordCall(d.symbol,d.price,d.evidence.bullishPct,'Deep Direction evidence');
+  const el=$('#deep-extra');if(!el)return;
+  el.innerHTML='<p class="sub">Loading derivatives, risk score, unlocks…</p>';
+  try{el.innerHTML=await extraPanels(d.symbol,d.price,d.market?d.market.meta:null,
+    d.math&&d.math.volatility?d.math.volatility.atrPctOfPrice:null);}
+  catch(e){el.innerHTML='<p class="sub">Extra panels unavailable: '+esc(e.message)+'</p>';}
+}
+
+// ---- 1. Track record (localStorage) ----
+function loadCalls(){const c=safeParse('callLog',[]);return Array.isArray(c)?c:[];}
+function saveCalls(c){try{localStorage.setItem('callLog',JSON.stringify(c.slice(-500)));}catch(e){}}
+function recordCall(symbol,price,bullish,source){
+  if(!symbol||!(price>0)||bullish==null)return;
+  const calls=loadCalls();const now=Date.now();
+  // One call per symbol per 6 hours, so refreshing does not flood the log.
+  if(calls.some(c=>c.symbol===symbol&&now-c.t<6*3600*1000))return;
+  calls.push({symbol,t:now,price,bullish,source,result:'PENDING',movePct:null});
+  saveCalls(calls);
+}
+async function scorePendingCalls(){
+  const calls=loadCalls();const now=Date.now();
+  const due=calls.filter(c=>c.result==='PENDING'&&now-c.t>=24*3600*1000);
+  if(!due.length)return calls;
+  const coins=await allCoins(true).catch(()=>[]);
+  const priceOf={};for(const c of coins)priceOf[c.symbol]=c.price;
+  let changed=false;
+  for(const c of calls){
+    if(c.result!=='PENDING'||now-c.t<24*3600*1000)continue;
+    const p=priceOf[c.symbol];if(!(p>0))continue;
+    const s=scoreCall(c,p,now);c.result=s.result;c.movePct=s.movePct;c.scoredAt=now;c.scorePrice=p;changed=true;
+  }
+  if(changed)saveCalls(calls);
+  return calls;
+}
+function trackRecordHtml(calls){
+  const s=calibrationStats(calls);
+  if(!s.total)return `<h3>Track Record — is the tool actually accurate?</h3>
+    <p class="hint">${T('Tracking starts now: every Analyzer / Deep Direction call is recorded in your browser with its price and bullish %, then scored after 24 hours (HIT / MISS / FLAT within ±0.5%). Come back tomorrow to see the first results — no history is invented.','Tracking abhi shuru hoti hai: har Analyzer / Deep Direction call price aur bullish % ke sath browser mein record hogi, 24 ghante baad HIT / MISS / FLAT score hoga. Kal pehle results dekhein — koi history invent nahi ki jati.')}</p>`;
+  const rows=[...calls].reverse().slice(0,30).map(c=>`<tr><td>${esc(c.symbol)}</td>
+    <td>${new Date(c.t).toLocaleString()}</td><td>${fmt(c.price)}</td><td>${c.bullish}% bullish</td>
+    <td>${esc(c.source||'')}</td>
+    <td class="${c.result==='HIT'?'pos':c.result==='MISS'?'neg':''}"><b>${esc(c.result)}</b>${c.movePct!=null?` (${c.movePct>=0?'+':''}${c.movePct}%)`:''}</td></tr>`).join('');
+  const calib=s.buckets.map(b=>`<tr><td>${b.label}</td><td>${b.count}</td>
+    <td>${b.rosePct==null?'—':b.rosePct+'% rose'}</td><td>${b.rose} up / ${b.fell} down / ${b.flat} flat</td></tr>`).join('');
+  return `<h3>Track Record — is the tool actually accurate?</h3>
+  <p>Calls recorded: <b>${s.total}</b> · HIT <b class="pos">${s.hits}</b> · MISS <b class="neg">${s.misses}</b>
+  · FLAT ${s.flats} · Pending (under 24h) ${s.pending}
+  · Hit rate: <b>${s.hitRatePct==null?'not enough scored calls yet':s.hitRatePct+'%'}</b>
+  <span class="sub">(flat ±0.5% excluded; small samples prove little — judge after dozens of calls)</span></p>
+  <h4>Calibration — when the tool said X% bullish, how often did price actually rise?</h4>
+  <table><tr><th>Stated bullish %</th><th>Scored calls</th><th>Actually rose</th><th>Breakdown</th></tr>${calib}</table>
+  <h4>Recent calls</h4>
+  <table><tr><th>Coin</th><th>Recorded</th><th>Price</th><th>Call</th><th>Source</th><th>Result after 24h</th></tr>${rows}</table>
+  <button type="button" onclick="clearCallLog()">Clear track record</button>`;
+}
+window.clearCallLog=()=>{try{localStorage.removeItem('callLog');}catch(e){}renderMyTools();};
+
+// ---- 2. Revival first-appearance tracking ----
+function tagFirstSeen(d){
+  let seen=safeParse('revivalFirstSeen',{});if(!seen||typeof seen!=='object')seen={};
+  const now=Date.now();let changed=false;
+  const lists=[['Early Activity',d.early],['Dead Coin Revival',d.revival],['Top Gainers',d.topGainers]];
+  for(const [listName,rows] of lists)for(const r of rows||[]){
+    if(!seen[r.symbol]){
+      seen[r.symbol]={t:now,price:r.price,change24h:r.change24h,list:listName};
+      changed=true;
+    }
+    const f=seen[r.symbol];
+    r.firstSeen=f;r.earlyLate=earlyLateTag(f.change24h);
+    r.sinceFirstSeenPct=sinceFirstSeenPct(f.price,r.price);
+  }
+  // Prune entries older than 30 days / cap size
+  const cutoff=now-30*24*3600*1000;
+  for(const k of Object.keys(seen))if(seen[k].t<cutoff){delete seen[k];changed=true;}
+  const keys=Object.keys(seen);
+  if(keys.length>600){keys.sort((a,b)=>seen[a].t-seen[b].t).slice(0,keys.length-600)
+    .forEach(k=>delete seen[k]);changed=true;}
+  if(changed)try{localStorage.setItem('revivalFirstSeen',JSON.stringify(seen));}catch(e){}
+}
+function firstSeenHtml(r){
+  if(!r||!r.firstSeen)return '';
+  const tag=r.earlyLate==='EARLY'?'<span class="badge tag-early">EARLY</span>'
+    :r.earlyLate==='LATE'?'<span class="badge tag-late">LATE</span>':'';
+  const tok=r.tokenized?' <span class="badge">TOKENIZED STOCK</span>':'';
+  return `<br>${tag}${tok}<span class="sub"> first seen ${new Date(r.firstSeen.t).toLocaleString()} at ${fmt(r.firstSeen.price)} (${r.firstSeen.change24h==null?'—':(r.firstSeen.change24h>=0?'+':'')+Number(r.firstSeen.change24h).toFixed(1)+'% 24h then'})${r.sinceFirstSeenPct!=null?` · <span class="${r.sinceFirstSeenPct>=0?'pos':'neg'}">${r.sinceFirstSeenPct>=0?'+':''}${r.sinceFirstSeenPct}% since first seen</span>`:''}</span>`;
+}
+
+// ---- 3. Tokenized toggle ----
+const tokToggle=$('#show-tokenized');
+if(tokToggle){
+  try{tokToggle.checked=localStorage.getItem('showTokenized')==='1';}catch(e){}
+  tokToggle.onchange=()=>{try{localStorage.setItem('showTokenized',tokToggle.checked?'1':'0');}catch(e){}
+    _cache.delete('revival');loadRevival(false);};
+}
+
+// ---- 6. Alert center: price alerts, funding extremes, Telegram webhook ----
+function loadPriceAlerts(){const a=safeParse('priceAlerts',[]);return Array.isArray(a)?a:[];}
+function savePriceAlerts(a){try{localStorage.setItem('priceAlerts',JSON.stringify(a.slice(-100)));}catch(e){}}
+function loadAlertFeed(){const a=safeParse('alertFeed',[]);return Array.isArray(a)?a:[];}
+function pushAlertFeed(title,body){
+  const feed=loadAlertFeed();
+  feed.unshift({t:Date.now(),title,body});
+  try{localStorage.setItem('alertFeed',JSON.stringify(feed.slice(0,100)));}catch(e){}
+  sendTelegram(title+'\n'+body);
+  if('Notification' in window&&Notification.permission==='granted')
+    showBrowserNotification(title,body,'alert-'+Date.now());
+}
+async function sendTelegram(text){
+  let url='';try{url=localStorage.getItem('telegramWebhook')||'';}catch(e){}
+  if(!url)return;
+  try{await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({text})});}catch(e){console.log('Telegram webhook failed:',e&&e.message);}
+}
+function priceAlertQuickHtml(symbol,price){
+  return `<h3>${T('Price alert','Price alert')}</h3>
+  <p><label>${esc(symbol)} alert when price goes
+  <select id="pa-dir"><option value="above">above</option><option value="below">below</option></select>
+  <input id="pa-level" type="number" step="any" min="0" value="${price||''}"></label>
+  <button type="button" onclick="addPriceAlert('${esc(symbol)}')">Set alert</button>
+  <span class="sub">Checked every minute while the page is open; browser notification + optional Telegram webhook (My Tools tab).</span></p>`;
+}
+window.addPriceAlert=symbol=>{
+  const level=parseFloat(($('#pa-level')||{}).value);
+  const dir=($('#pa-dir')||{}).value||'above';
+  if(!(level>0)){alert('Enter a valid alert price.');return;}
+  const a=loadPriceAlerts();
+  a.push({symbol,level,dir,created:Date.now(),triggered:false});
+  savePriceAlerts(a);
+  alert(`Alert set: ${symbol} ${dir} ${level}`);
+};
+window.removePriceAlert=i=>{const a=loadPriceAlerts();a.splice(i,1);savePriceAlerts(a);renderMyTools();};
+async function checkAlerts(){
+  try{
+    const coins=await allCoins(true);
+    const bySym={};for(const c of coins)bySym[c.symbol]=c;
+    const alerts=loadPriceAlerts();let changed=false;
+    for(const a of alerts){
+      const c=bySym[a.symbol];
+      if(c&&alertTriggered(a,c.price)){
+        a.triggered=true;a.triggeredAt=Date.now();changed=true;
+        pushAlertFeed(`Price alert: ${a.symbol} ${a.dir} ${a.level}`,
+          `${a.symbol} is now ${fmt(c.price)} (alert: ${a.dir} ${a.level}). Analysis only, not financial advice.`);
+      }
+    }
+    if(changed)savePriceAlerts(alerts);
+    // Funding extremes on watchlist + BTC, once per symbol per 6h
+    const notified=safeParse('fundingNotified',{});
+    const now=Date.now();let nChanged=false;
+    for(const sym of [...new Set(['BTC',...watch])]){
+      const c=bySym[sym];
+      if(c&&fundingExtreme(c.funding)&&(!notified[sym]||now-notified[sym]>6*3600*1000)){
+        notified[sym]=now;nChanged=true;
+        pushAlertFeed(`Funding extreme: ${sym}`,
+          `${sym} funding is ${(c.funding*100).toFixed(4)}% — ${c.funding>0?'longs extremely crowded, paying shorts':'shorts extremely crowded, paying longs'}. Squeeze risk. Analysis only, not financial advice.`);
+      }
+    }
+    if(nChanged)try{localStorage.setItem('fundingNotified',JSON.stringify(notified));}catch(e){}
+  }catch(e){/* offline / API hiccup: try again next minute */}
+}
+setInterval(checkAlerts,60*1000);
+setTimeout(checkAlerts,5000);
+
+// ---- 7. Watchlist + paper trading ----
+function loadPaper(){const p=safeParse('paperTrades',[]);return Array.isArray(p)?p:[];}
+function savePaper(p){try{localStorage.setItem('paperTrades',JSON.stringify(p.slice(-200)));}catch(e){}}
+function paperQuickHtml(symbol,price){
+  return `<h3>${T('Paper trade (demo, no real money)','Paper trade (demo, asal paisa nahi)')}</h3>
+  <p><label>Side <select id="pt-side"><option value="long">Long</option><option value="short">Short</option></select></label>
+  <label>Margin (USDT) <input id="pt-size" type="number" step="any" min="1" value="100"></label>
+  <label>Leverage <input id="pt-lev" type="number" step="any" min="1" max="125" value="1"></label>
+  <button type="button" onclick="openPaperTrade('${esc(symbol)}',${price||0})">Open paper ${esc(symbol)} at ${fmt(price)}</button>
+  <span class="sub">Saved in your browser; live P&amp;L in My Tools tab.</span></p>`;
+}
+window.openPaperTrade=(symbol,price)=>{
+  const size=parseFloat(($('#pt-size')||{}).value)||100;
+  const lev=parseFloat(($('#pt-lev')||{}).value)||1;
+  const side=($('#pt-side')||{}).value||'long';
+  if(!(price>0)||!(size>0)){alert('Invalid paper trade inputs.');return;}
+  const p=loadPaper();
+  p.push({id:Date.now()+'-'+Math.random().toString(36).slice(2,7),symbol,side,
+    entry:price,sizeUsdt:size,leverage:lev,t:Date.now(),closed:false});
+  savePaper(p);
+  alert(`Paper ${side} opened: ${symbol} at ${fmt(price)} (${size} USDT margin, ${lev}×). See My Tools tab for live P&L.`);
+};
+window.closePaperTrade=async id=>{
+  const p=loadPaper();const tr=p.find(x=>x.id===id);if(!tr||tr.closed)return;
+  try{
+    const coins=await allCoins(true);const c=coins.find(x=>x.symbol===tr.symbol);
+    if(!c)throw new Error('price unavailable');
+    const r=paperPnl(tr,c.price);
+    tr.closed=true;tr.exit=c.price;tr.closedAt=Date.now();tr.pnlUsdt=r?r.pnlUsdt:0;
+    savePaper(p);renderMyTools();
+  }catch(e){alert('Could not close: '+e.message);}
+};
+window.removePaperTrade=id=>{savePaper(loadPaper().filter(x=>x.id!==id));renderMyTools();};
+async function paperHtml(){
+  const trades=loadPaper();const stats=paperStats(trades);
+  let priceOf={};
+  try{const coins=await allCoins(true);for(const c of coins)priceOf[c.symbol]=c.price;}catch(e){}
+  const rows=[...trades].reverse().map(tr=>{
+    const now=tr.closed?tr.exit:priceOf[tr.symbol];
+    const r=now?paperPnl(tr,now):null;
+    const pnl=tr.closed?tr.pnlUsdt:(r?r.pnlUsdt:null);
+    return `<tr><td>${esc(tr.symbol)}</td><td>${esc(tr.side)} ${tr.leverage}×</td>
+    <td>${fmt(tr.entry)}</td><td>${now?fmt(now):'—'}</td><td>${money(tr.sizeUsdt)}</td>
+    <td class="${pnl>=0?'pos':'neg'}">${pnl==null?'—':(pnl>=0?'+':'')+money2(pnl)}${r&&!tr.closed?` (${r.pnlPctOfMargin>=0?'+':''}${r.pnlPctOfMargin}%)`:''}${r&&r.liquidated&&!tr.closed?' <b>LIQUIDATED (demo)</b>':''}</td>
+    <td>${tr.closed?'Closed '+new Date(tr.closedAt).toLocaleString()
+      :`<button type="button" onclick="closePaperTrade('${esc(tr.id)}')">Close</button>`}
+    <button type="button" onclick="removePaperTrade('${esc(tr.id)}')">×</button></td></tr>`;
+  }).join('');
+  return `<h3>Paper trading (demo — no real money)</h3>
+  <p>Open: <b>${stats.open}</b> · Closed: <b>${stats.closed}</b>
+  · Win rate: <b>${stats.winRatePct==null?'—':stats.winRatePct+'%'}</b>
+  · Realised demo P&amp;L: <b class="${stats.totalPnlUsdt>=0?'pos':'neg'}">${stats.totalPnlUsdt>=0?'+':''}${money2(stats.totalPnlUsdt)}</b></p>
+  ${trades.length?`<table><tr><th>Coin</th><th>Side</th><th>Entry</th><th>Now/Exit</th><th>Margin</th><th>P&amp;L</th><th></th></tr>${rows}</table>`
+    :'<p class="hint">No paper trades yet — open one from the Analyzer or Deep Direction result for any coin.</p>'}`;
+}
+function alertCenterHtml(){
+  const alerts=loadPriceAlerts();const feed=loadAlertFeed();
+  let tg='';try{tg=localStorage.getItem('telegramWebhook')||'';}catch(e){}
+  return `<h3>Alert center</h3>
+  <p class="hint">Price alerts and funding-extreme alerts (watchlist + BTC) are checked every minute while this page is open. New revival-list coins already notify via the Revival tab. Browser notifications need permission (Revival tab button). Optional: paste your own Telegram bot webhook URL
+  (e.g. https://api.telegram.org/bot&lt;your-token&gt;/sendMessage?chat_id=&lt;your-chat-id&gt; — create the bot yourself with @BotFather; the URL is stored only in your browser, never sent anywhere else).</p>
+  <p><label>Telegram webhook URL <input id="tg-url" type="url" placeholder="https://api.telegram.org/bot.../sendMessage?chat_id=..." value="${esc(tg)}" style="min-width:340px"></label>
+  <button type="button" onclick="saveTelegram()">Save</button>
+  <button type="button" onclick="testTelegram()">Send test</button></p>
+  <h4>Price alerts (${alerts.length})</h4>
+  ${alerts.length?`<table><tr><th>Coin</th><th>Condition</th><th>Status</th><th></th></tr>
+    ${alerts.map((a,i)=>`<tr><td>${esc(a.symbol)}</td><td>${esc(a.dir)} ${fmt(a.level)}</td>
+    <td>${a.triggered?'Triggered '+new Date(a.triggeredAt).toLocaleString():'Waiting'}</td>
+    <td><button type="button" onclick="removePriceAlert(${i})">×</button></td></tr>`).join('')}</table>`
+    :'<p class="hint">No price alerts yet — set one from any Analyzer result.</p>'}
+  <h4>Recent alerts</h4>
+  ${feed.length?feed.slice(0,20).map(a=>`<div class="card"><b>${esc(a.title)}</b><br>${esc(a.body)}<br><span class="sub">${new Date(a.t).toLocaleString()}</span></div>`).join('')
+    :'<p class="hint">No alerts fired yet.</p>'}`;
+}
+window.saveTelegram=()=>{const v=($('#tg-url')||{}).value||'';
+  try{localStorage.setItem('telegramWebhook',v.trim());}catch(e){}
+  alert(v.trim()?'Telegram webhook saved in your browser.':'Telegram webhook cleared.');};
+window.testTelegram=async()=>{window.saveTelegram();
+  await sendTelegram('Crypto Probability Analyzer test alert ✅');
+  alert('Test sent (check Telegram). If nothing arrived, verify the bot token/chat_id in the URL.');};
+
+// ---- My Tools tab ----
+async function renderMyTools(){
+  const el=$('#mytools');if(!el)return;
+  el.innerHTML='<p class="sub">Loading…</p>';
+  const calls=await scorePendingCalls().catch(()=>loadCalls());
+  el.innerHTML=(LANG==='ur'?URDU_HINTS:'')
+    +trackRecordHtml(calls)
+    +`<h3>Watchlist</h3><p>${watch.length?watch.map(s=>`<span class="chip" onclick="analyze('${esc(s)}')">${esc(s)}</span><button onclick="removeWatch('${esc(s)}');renderMyTools()">×</button>`).join(' ')
+      :'No coins yet — add one from the Analyzer tab.'}</p>`
+    +await paperHtml()
+    +alertCenterHtml();
+}
+window.renderMyTools=renderMyTools;
+applyLang();
+scorePendingCalls().catch(()=>{});
 
 initLiquidation();
 renderRecent();renderWatch();runAnalyze('BTC');

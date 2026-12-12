@@ -3,6 +3,7 @@
 <title>Crypto Probability Analyzer</title><meta name="theme-color" content="#0b1220"><meta name="color-scheme" content="dark"><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icons/icon.svg"><link rel="apple-touch-icon" href="icons/icon.svg"><link rel="stylesheet" href="styles.css"></head>
 <body>
 <header><h1>Crypto Probability Analyzer</h1>
+<p><button type="button" id="lang-toggle">Simple Urdu mode</button></p>
 <p class="sub">Bullish / bearish probability, price-level ladder, Deep Direction (math + separate experimental astro lean), market scan and level watch — live public data, no API key.
 Analysis only, demo trading only, not financial advice. This is the free static web version — it runs entirely in your browser, no server, no sign-up.</p></header>
 <nav>
@@ -13,6 +14,7 @@ Analysis only, demo trading only, not financial advice. This is the free static 
 <button data-tab="deep">Deep Direction</button>
 <button data-tab="liquidation">Liquidation Calc</button>
 <button data-tab="coins">All Coins</button>
+<button data-tab="mytools">My Tools — Track Record, Paper Trading, Alerts</button>
 </nav>
 <main>
 <section id="tab-analyzer">
@@ -29,6 +31,7 @@ Analysis only, demo trading only, not financial advice. This is the free static 
   <h2>Early Activity / Dead Coin Revival / Top Gainers</h2>
   <p class="sub"><b>Early activity first:</b> dead or quiet Binance / Gate.io coins are checked <b>automatically every 10 minutes</b> (first check on page load) for first 15m volume/activity or whale-size volume, before they reach the top gainers page, and a browser notification is sent when one is found (allow notifications once — permission is remembered). Whale-size is a volume proxy only, not verified whale-wallet tracking. Below that: dead coin revival and current top gainers. Recent high means the highest daily candle in the fetched history (up to 200 days); public APIs do not give a verified all-time high, so it is not labelled ATH.</p>
   <button id="revival-refresh">Refresh Revival scan</button>
+  <label class="sub"><input type="checkbox" id="show-tokenized"> Show tokenized stocks / non-crypto (SNPS, APP, MRNA… — hidden by default)</label>
   <button id="notify-enable">Enable browser alerts</button>
   <button id="notify-test" hidden>Send test notification</button>
   <button id="install-app" hidden>Install app</button>
@@ -61,9 +64,15 @@ Analysis only, demo trading only, not financial advice. This is the free static 
   <p id="liq-price-status" class="sub"></p>
   <div id="liq-result">Loading BTC live price…</div>
 </section>
+<section id="tab-mytools" hidden>
+  <h2>My Tools — track record, watchlist, paper trading, alerts</h2>
+  <p class="sub">Everything here is saved only in your browser (localStorage): the tool's own recorded calls scored after 24h, your watchlist, demo paper trades with live P&amp;L, price/funding alerts and an optional Telegram webhook you supply yourself. Analysis only, demo trading only, not financial advice.</p>
+  <div id="mytools">Loading…</div>
+</section>
 <section id="tab-coins" hidden><input id="coin-search" placeholder="Search coins…"><p id="coins-note" class="sub"></p><div id="coins">Loading…</div></section>
 </main>
 <footer>Data fetched live in your browser: USDT perpetuals and funding via Gate.io public API (mirrors the Binance perp universe; Binance futures API is geo-blocked in some regions),
 spot via Binance public data API (data-api.binance.vision) with Gate.io spot fallback. Browser notifications work while this page/app is open or installed and running; a static GitHub Pages site has no push server, so it cannot send alerts when fully closed. Watchlist and alerts are saved in your browser only. Stock/index/commodity contracts are filtered by a denylist — a few can still slip through,
-so check a symbol is a real crypto token before using it. Probabilities are indicator-based estimates, never a guarantee.</footer>
+so check a symbol is a real crypto token before using it. Probabilities are indicator-based estimates, never a guarantee.
+Fork maintained by Dilawar Ayaz — original tool by Qunbar Ayyaz (MIT license, see LICENSE in the repo).</footer>
 <script src="app.js"></script></body></html>
