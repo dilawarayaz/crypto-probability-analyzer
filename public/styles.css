@@ -220,3 +220,8 @@ nav.tabbar button{display:inline-flex;align-items:center;gap:7px;min-height:44px
 }
 nav.tabbar{position:static;margin-top:12px}
 @media(max-width:760px){nav.tabbar{position:fixed;margin:0}}
+
+/* Accuracy layer: verdict box */
+.verdict-box{border-left-color:var(--amber)}
+.verdict-box .verdict{margin:4px 0}
+#tab-backtest table,#tab-analyzer table{max-width:100%}

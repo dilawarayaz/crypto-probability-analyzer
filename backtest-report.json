@@ -1,0 +1,439 @@
+{
+  "generatedAt": "2026-12-13T08:47:44.660Z",
+  "coins": [
+    "BTC",
+    "ETH",
+    "SOL",
+    "BNB",
+    "XRP",
+    "DOGE"
+  ],
+  "days": 333,
+  "horizon": "24h (6 x 4h candles)",
+  "step": "every 24h",
+  "flatPct": 0.5,
+  "perCoin": {
+    "BTC": {
+      "candles": 2000,
+      "samples": 299,
+      "overall": {
+        "count": 299,
+        "hits": 104,
+        "misses": 126,
+        "flats": 69,
+        "hitRatePct": 45.2,
+        "avgSignedMovePct": -0.19
+      },
+      "selective": {
+        "count": 183,
+        "hits": 67,
+        "misses": 73,
+        "flats": 43,
+        "hitRatePct": 47.9,
+        "avgSignedMovePct": 0.08
+      }
+    },
+    "ETH": {
+      "candles": 2000,
+      "samples": 299,
+      "overall": {
+        "count": 299,
+        "hits": 100,
+        "misses": 143,
+        "flats": 56,
+        "hitRatePct": 41.2,
+        "avgSignedMovePct": -0.31
+      },
+      "selective": {
+        "count": 185,
+        "hits": 62,
+        "misses": 86,
+        "flats": 37,
+        "hitRatePct": 41.9,
+        "avgSignedMovePct": -0.25
+      }
+    },
+    "SOL": {
+      "candles": 2000,
+      "samples": 299,
+      "overall": {
+        "count": 299,
+        "hits": 107,
+        "misses": 147,
+        "flats": 45,
+        "hitRatePct": 42.1,
+        "avgSignedMovePct": -0.4
+      },
+      "selective": {
+        "count": 182,
+        "hits": 67,
+        "misses": 84,
+        "flats": 31,
+        "hitRatePct": 44.4,
+        "avgSignedMovePct": -0.16
+      }
+    },
+    "BNB": {
+      "candles": 2000,
+      "samples": 299,
+      "overall": {
+        "count": 299,
+        "hits": 108,
+        "misses": 127,
+        "flats": 64,
+        "hitRatePct": 46,
+        "avgSignedMovePct": -0.06
+      },
+      "selective": {
+        "count": 192,
+        "hits": 69,
+        "misses": 84,
+        "flats": 39,
+        "hitRatePct": 45.1,
+        "avgSignedMovePct": -0.1
+      }
+    },
+    "XRP": {
+      "candles": 2000,
+      "samples": 299,
+      "overall": {
+        "count": 299,
+        "hits": 103,
+        "misses": 133,
+        "flats": 63,
+        "hitRatePct": 43.6,
+        "avgSignedMovePct": -0.08
+      },
+      "selective": {
+        "count": 178,
+        "hits": 61,
+        "misses": 82,
+        "flats": 35,
+        "hitRatePct": 42.7,
+        "avgSignedMovePct": -0.19
+      }
+    },
+    "DOGE": {
+      "candles": 2000,
+      "samples": 299,
+      "overall": {
+        "count": 299,
+        "hits": 112,
+        "misses": 144,
+        "flats": 43,
+        "hitRatePct": 43.8,
+        "avgSignedMovePct": -0.13
+      },
+      "selective": {
+        "count": 196,
+        "hits": 71,
+        "misses": 101,
+        "flats": 24,
+        "hitRatePct": 41.3,
+        "avgSignedMovePct": -0.23
+      }
+    }
+  },
+  "overall": {
+    "count": 1794,
+    "hits": 634,
+    "misses": 820,
+    "flats": 340,
+    "hitRatePct": 43.6,
+    "avgSignedMovePct": -0.2
+  },
+  "selective": {
+    "count": 1116,
+    "hits": 397,
+    "misses": 510,
+    "flats": 209,
+    "hitRatePct": 43.8,
+    "avgSignedMovePct": -0.14
+  },
+  "byStrength": [
+    {
+      "label": "Strong (|score-50| ≥ 18)",
+      "count": 405,
+      "hits": 145,
+      "misses": 190,
+      "flats": 70,
+      "hitRatePct": 43.3,
+      "avgSignedMovePct": 0.16
+    },
+    {
+      "label": "Moderate (10–17)",
+      "count": 711,
+      "hits": 252,
+      "misses": 320,
+      "flats": 139,
+      "hitRatePct": 44.1,
+      "avgSignedMovePct": -0.32
+    },
+    {
+      "label": "Weak (<10, NO-TRADE zone)",
+      "count": 678,
+      "hits": 237,
+      "misses": 310,
+      "flats": 131,
+      "hitRatePct": 43.3,
+      "avgSignedMovePct": -0.28
+    }
+  ],
+  "long": {
+    "count": 520,
+    "hits": 173,
+    "misses": 250,
+    "flats": 97,
+    "hitRatePct": 40.9,
+    "avgSignedMovePct": -0.43
+  },
+  "short": {
+    "count": 723,
+    "hits": 266,
+    "misses": 324,
+    "flats": 133,
+    "hitRatePct": 45.1,
+    "avgSignedMovePct": 0
+  },
+  "buckets": [
+    {
+      "label": "70%+ bullish",
+      "min": 70,
+      "max": 101,
+      "count": 95,
+      "decided": 78,
+      "rosePct": 46.2
+    },
+    {
+      "label": "60–69% bullish",
+      "min": 60,
+      "max": 70,
+      "count": 359,
+      "decided": 286,
+      "rosePct": 40.6
+    },
+    {
+      "label": "55–59% bullish",
+      "min": 55,
+      "max": 60,
+      "count": 173,
+      "decided": 153,
+      "rosePct": 39.2
+    },
+    {
+      "label": "50–54% bullish",
+      "min": 50,
+      "max": 55,
+      "count": 193,
+      "decided": 154,
+      "rosePct": 41.6
+    },
+    {
+      "label": "45–49% bullish",
+      "min": 45,
+      "max": 50,
+      "count": 183,
+      "decided": 141,
+      "rosePct": 53.9
+    },
+    {
+      "label": "40–44% bullish",
+      "min": 40,
+      "max": 45,
+      "count": 160,
+      "decided": 127,
+      "rosePct": 50.4
+    },
+    {
+      "label": "30–39% bullish",
+      "min": 30,
+      "max": 40,
+      "count": 543,
+      "decided": 439,
+      "rosePct": 56
+    },
+    {
+      "label": "Under 30% bullish",
+      "min": 0,
+      "max": 30,
+      "count": 88,
+      "decided": 76,
+      "rosePct": 51.3
+    }
+  ],
+  "perIndicator": [
+    {
+      "name": "Candlestick pattern",
+      "samples": 351,
+      "hits": 191,
+      "misses": 160,
+      "hitRatePct": 54.4
+    },
+    {
+      "name": "Stochastic",
+      "samples": 1454,
+      "hits": 786,
+      "misses": 668,
+      "hitRatePct": 54.1
+    },
+    {
+      "name": "Support/resistance proximity",
+      "samples": 959,
+      "hits": 487,
+      "misses": 472,
+      "hitRatePct": 50.8
+    },
+    {
+      "name": "RSI divergence",
+      "samples": 235,
+      "hits": 118,
+      "misses": 117,
+      "hitRatePct": 50.2
+    },
+    {
+      "name": "Volume trend",
+      "samples": 1179,
+      "hits": 584,
+      "misses": 595,
+      "hitRatePct": 49.5
+    },
+    {
+      "name": "RSI",
+      "samples": 1150,
+      "hits": 553,
+      "misses": 597,
+      "hitRatePct": 48.1
+    },
+    {
+      "name": "OBV money flow",
+      "samples": 1454,
+      "hits": 669,
+      "misses": 785,
+      "hitRatePct": 46
+    },
+    {
+      "name": "VWAP position",
+      "samples": 1454,
+      "hits": 667,
+      "misses": 787,
+      "hitRatePct": 45.9
+    },
+    {
+      "name": "EMA trend",
+      "samples": 1454,
+      "hits": 666,
+      "misses": 788,
+      "hitRatePct": 45.8
+    },
+    {
+      "name": "Bollinger Bands",
+      "samples": 1188,
+      "hits": 542,
+      "misses": 646,
+      "hitRatePct": 45.6
+    },
+    {
+      "name": "MACD",
+      "samples": 1454,
+      "hits": 654,
+      "misses": 800,
+      "hitRatePct": 45
+    },
+    {
+      "name": "Momentum",
+      "samples": 1017,
+      "hits": 456,
+      "misses": 561,
+      "hitRatePct": 44.8
+    },
+    {
+      "name": "ADX trend strength",
+      "samples": 1386,
+      "hits": 615,
+      "misses": 771,
+      "hitRatePct": 44.4
+    },
+    {
+      "name": "Ichimoku",
+      "samples": 1454,
+      "hits": 633,
+      "misses": 821,
+      "hitRatePct": 43.5
+    }
+  ],
+  "weights": {
+    "Candlestick pattern": 1.12,
+    "Stochastic": 1.13,
+    "Support/resistance proximity": 1.03,
+    "RSI divergence": 1,
+    "Volume trend": 0.98,
+    "RSI": 0.94,
+    "OBV money flow": 0.87,
+    "VWAP position": 0.87,
+    "EMA trend": 0.87,
+    "Bollinger Bands": 0.86,
+    "MACD": 0.84,
+    "Momentum": 0.83,
+    "ADX trend strength": 0.82,
+    "Ichimoku": 0.79
+  },
+  "ml": {
+    "features": [
+      "ADX trend strength",
+      "Bollinger Bands",
+      "Candlestick pattern",
+      "EMA trend",
+      "Ichimoku",
+      "MACD",
+      "Momentum",
+      "OBV money flow",
+      "RSI",
+      "RSI divergence",
+      "Stochastic",
+      "Support/resistance proximity",
+      "VWAP position",
+      "Volume trend"
+    ],
+    "weights": [
+      -0.1131,
+      0.1729,
+      0.0292,
+      0.0485,
+      -0.3366,
+      -0.0841,
+      0.0888,
+      -0.1068,
+      0.0192,
+      0.0055,
+      0.0939,
+      0.0313,
+      -0.0576,
+      -0.0722
+    ],
+    "bias": 0.0313,
+    "trainSamples": 1017,
+    "testSamples": 437,
+    "testHitRatePct": 53.8,
+    "testStrongSamples": 81,
+    "testStrongHitRatePct": 50.6,
+    "baselineHitRatePct": 42.1
+  },
+  "weightedInSample": {
+    "overall": {
+      "count": 1794,
+      "hits": 646,
+      "misses": 808,
+      "flats": 340,
+      "hitRatePct": 44.4,
+      "avgSignedMovePct": -0.15
+    },
+    "selective": {
+      "count": 1060,
+      "hits": 375,
+      "misses": 486,
+      "flats": 199,
+      "hitRatePct": 43.6,
+      "avgSignedMovePct": -0.14
+    }
+  }
+}

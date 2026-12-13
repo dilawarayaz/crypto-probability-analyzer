@@ -33,6 +33,7 @@
 <button data-tab="deep" title="Deep Direction"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></svg><span class="nav-label" data-en="Deep" data-ur="Deep">Deep</span></button>
 <button data-tab="liquidation" title="Liquidation Calculator"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 7.5h7"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 15.5h.01M12 15.5h.01M15.5 15.5h.01"/></svg><span class="nav-label" data-en="Liq Calc" data-ur="Liq Calc">Liq Calc</span></button>
 <button data-tab="coins" title="All Coins"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="6"/><path d="M14.5 5.6A6 6 0 1 1 9 15"/></svg><span class="nav-label" data-en="Coins" data-ur="Coins">Coins</span></button>
+<button data-tab="backtest" title="Backtest — historical accuracy"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/></svg><span class="nav-label" data-en="Backtest" data-ur="Backtest">Backtest</span></button>
 <button data-tab="mytools" title="My Tools — Track Record, Paper Trading, Alerts"><svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16v11a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/><path d="M4 13h16"/></svg><span class="nav-label" data-en="My Tools" data-ur="My Tools">My Tools</span></button>
 </nav>
 <main>
@@ -50,6 +51,7 @@
   <h2 data-en="Early Activity / Dead Coin Revival / Top Gainers" data-ur="Early Activity / Dead Coin Revival / Top Gainers (jagne walay coins)">Early Activity / Dead Coin Revival / Top Gainers</h2>
   <p class="sub"><b>Early activity first:</b> dead or quiet Binance / Gate.io coins are checked <b>automatically every 10 minutes</b> (first check on page load) for first 15m volume/activity or whale-size volume, before they reach the top gainers page, and a browser notification is sent when one is found (allow notifications once — permission is remembered). Whale-size is a volume proxy only, not verified whale-wallet tracking. Below that: dead coin revival and current top gainers. Recent high means the highest daily candle in the fetched history (up to 200 days); public APIs do not give a verified all-time high, so it is not labelled ATH.</p>
   <button id="revival-refresh" data-en="Refresh Revival scan" data-ur="Revival scan refresh karo">Refresh Revival scan</button>
+  <label class="sub"><input type="checkbox" id="show-late"> <span data-en="Show LATE picks (already up &gt;10% in 24h — hidden by default, they lost money in testing)" data-ur="LATE picks dikhao (pehle hi 24h mein +10% se zyada barhi hui — default chhupi hain, test mein nuqsan diya tha)">Show LATE picks (already up &gt;10% in 24h — hidden by default, they lost money in testing)</span></label>
   <label class="sub"><input type="checkbox" id="show-tokenized"> Show tokenized stocks / non-crypto (SNPS, APP, MRNA… — hidden by default)</label>
   <button id="notify-enable" data-en="Enable browser alerts" data-ur="Browser alerts on karo">Enable browser alerts</button>
   <button id="notify-test" hidden>Send test notification</button>
@@ -81,6 +83,11 @@
   </form>
   <p id="liq-price-status" class="sub"></p>
   <div id="liq-result">Loading BTC live price…</div>
+</section>
+<section id="tab-backtest" hidden>
+  <h2 data-en="Backtest — how accurate is this tool, honestly?" data-ur="Backtest — ye tool asal mein kitna sahi hai?">Backtest — how accurate is this tool, honestly?</h2>
+  <p class="sub" data-en="Replays the indicator score over ~11 months of 4h history for BTC/ETH/SOL/BNB/XRP/DOGE, walk-forward with no lookahead. Shows hit rate by signal strength, calibration (raw score vs what actually happened), per-indicator hit rates and the ML model's out-of-sample test result. No 60-70% promises — the numbers are what they are." data-ur="~11 mahine ki 4h history par BTC/ETH/SOL/BNB/XRP/DOGE ka indicator score dobara chalata hai, walk-forward, koi lookahead nahi. Signal strength ke hisab se hit rate, calibration, har indicator ka hit rate aur ML model ka out-of-sample result dikhata hai. 60-70% ka koi wada nahi — number jo hai so hai.">Replays the indicator score over ~11 months of 4h history for BTC/ETH/SOL/BNB/XRP/DOGE, walk-forward with no lookahead. Shows hit rate by signal strength, calibration (raw score vs what actually happened), per-indicator hit rates and the ML model's out-of-sample test result. No 60-70% promises — the numbers are what they are.</p>
+  <div id="backtest">Loading…</div>
 </section>
 <section id="tab-mytools" hidden>
   <h2 data-en="My Tools — track record, watchlist, paper trading, alerts" data-ur="My Tools — track record, watchlist, paper trading, alerts">My Tools — track record, watchlist, paper trading, alerts</h2>

@@ -37,7 +37,7 @@ function analyzeCandles(candles,opts={}){
   const levels=I.strongLevels(candles);
   const sup=[...levels].filter(l=>l.price<price).pop(),res=levels.find(l=>l.price>price);
   const funding=opts.funding??null;
-  const S=[];const add=(name,vote,weight,detail)=>S.push({name,vote:clamp(vote,-1,1),weight,detail});
+  const S=[];const W=opts.weights||{};const add=(name,vote,weight,detail)=>S.push({name,vote:clamp(vote,-1,1),weight:weight*(W[name]!=null?W[name]:1),detail});
   add('EMA trend',(price>ema7?0.4:price<ema7?-0.4:0)+(ema7>ema25?0.3:-0.3)+(price>ema99?0.3:-0.3),3,`Price vs EMA7/25/99: ${ema7.toPrecision(5)} / ${ema25.toPrecision(5)} / ${ema99.toPrecision(5)}`);
   add('RSI',r>70?-0.6:r>55?0.5:r<30?0.6:r<45?-0.5:0.1,2,`RSI ${r.toFixed(1)}${r>70?' (overbought)':r<30?' (oversold)':''}`);
   add('MACD',m.hist>0?0.7:-0.7,2,`MACD histogram ${m.hist>0?'positive':'negative'}`);
@@ -142,15 +142,35 @@ async function analyzeSymbol(symbol,tf='4h'){
   const resolved=await resolveSymbol(symbol);symbol=resolved.symbol;
   const coins=resolved.coins;const meta=coins.find(c=>c.symbol===symbol)||null;
   const main=await candles(symbol,tf);
-  const result=analyzeCandles(main.candles,{funding:meta?meta.funding:null});
+  const result=analyzeCandles(main.candles,{funding:meta?meta.funding:null,weights:DEFAULT_INDICATOR_WEIGHTS});
   const timeframes={};
   await Promise.all(['15m','1h','4h','1d'].map(async t=>{try{const d=t===tf?main:await candles(symbol,t,150);
-    const r=analyzeCandles(d.candles,{funding:meta?meta.funding:null});timeframes[t]={bullish:r.bullish,bearish:r.bearish,rsi:r.rsi};}catch(e){}}));
+    const r=analyzeCandles(d.candles,{funding:meta?meta.funding:null,weights:DEFAULT_INDICATOR_WEIGHTS});timeframes[t]={bullish:r.bullish,bearish:r.bearish,rsi:r.rsi};}catch(e){}}));
   const tfVals=Object.values(timeframes).map(x=>x.bullish);
   if(tfVals.length){const agree=tfVals.filter(v=>(v>=50)===(result.bullish>=50)).length;
     result.signals.push({name:'Multi-timeframe agreement',vote:(agree/tfVals.length-0.5)*2*(result.bullish>=50?1:-1),weight:2,
       detail:Object.entries(timeframes).map(([t,v])=>`${t} ${v.bullish}% bullish`).join(' · ')});}
+  // Accuracy layer: daily trend, BTC regime, calibration, ML, NO-TRADE verdict.
+  // The verdict is based on the CALIBRATED probability (what historically
+  // happened at this raw score), not the raw score itself — the 11-month
+  // backtest showed the raw score ran contrarian at a 24h horizon.
+  let trend=null,regime=null;
+  try{const d=await candles(symbol,'1d',365);trend=trendFromDaily(d.candles);}catch(e){}
+  try{const b=symbol==='BTC'?null:await candles('BTC','1d',365);
+    regime=regimeFromBtc(b?b.candles:(await candles('BTC','1d',365)).candles);}catch(e){}
+  const calibration=calibratedProbability(result.bullish,loadBacktestCalibration());
+  const mtf=mtfAlignment(timeframes,calibration.calibrated);
+  let derivativesAdj=null;
+  try{const dv=await derivativesData(symbol);
+    derivativesAdj=derivativesAdjustment({funding:meta?meta.funding:null,
+      oiChange24hPct:dv.oiChange24hPct,longShortRatio:dv.longShortRatio,
+      bullish:calibration.calibrated});}catch(e){}
+  const verdict=signalVerdict({bullish:calibration.calibrated,signals:result.signals,trend,regime,mtf,
+    derivativesPoints:derivativesAdj?derivativesAdj.points:0});
+  const votes=Object.fromEntries(result.signals.map(x=>[x.name,x.vote]));
+  const ml=mlPredict(loadBacktestMl(),votes);
   return{symbol,timeframe:tf,source:main.source,meta,...result,timeframes,
+    trend,regime,mtf,calibration,verdict,ml,derivativesAdj,
     disclaimer:'Indicator-based estimate only. Analysis only, demo trading only, not financial advice.'};
 }
 async function scanPool(n=36){const coins=await allCoins();const top=coins.slice(0,n);
@@ -1084,8 +1104,8 @@ function liqRiskHtml(r){
 // Tabs
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('active',x===b));
-  ['analyzer','levels','scan','revival','deep','liquidation','coins','mytools'].forEach(t=>$('#tab-'+t).hidden=t!==b.dataset.tab);
-  if(b.dataset.tab==='levels')loadLevels();if(b.dataset.tab==='scan')loadScan();if(b.dataset.tab==='revival')loadRevival(false);if(b.dataset.tab==='coins')loadCoins();if(b.dataset.tab==='mytools')renderMyTools();});
+  ['analyzer','levels','scan','revival','deep','liquidation','coins','mytools','backtest'].forEach(t=>$('#tab-'+t).hidden=t!==b.dataset.tab);
+  if(b.dataset.tab==='levels')loadLevels();if(b.dataset.tab==='scan')loadScan();if(b.dataset.tab==='revival')loadRevival(false);if(b.dataset.tab==='coins')loadCoins();if(b.dataset.tab==='mytools')renderMyTools();if(b.dataset.tab==='backtest')renderBacktestTab();});
 
 // Analyzer
 let recent=safeParse('recent',['BTC']);if(!Array.isArray(recent))recent=['BTC'];
@@ -1107,6 +1127,7 @@ function renderAnalyzeResult(d){
     <h2>${esc(d.symbol)}/USDT — ${fmt(d.price)} <span class="badge">${esc(d.source)}</span></h2>
     <div class="bar"><div class="bull" style="width:${d.bullish}%">Bullish ${d.bullish}%</div><div class="bear" style="width:${d.bearish}%">Bearish ${d.bearish}%</div></div>
     <p class="verdict ${leanInfo(d.bullish).cls}">${leanInfo(d.bullish).text}</p>
+    ${verdictHtml(d)}
     <p class="hint">${T(`This percentage is a score combined from ${d.signals.length} technical indicators — an estimate, not a guarantee. Markets can always move the other way.`,`Ye percentage ${d.signals.length} technical indicators ka mila hua score hai — sirf andaza hai, guarantee nahi. Market hamesha ulti taraf bhi ja sakti hai.`)}</p>
     ${summaryBox([`<b class="${leanInfo(d.bullish).cls}">${leanInfo(d.bullish).text}</b> — ${T(`overall, the indicators score ${d.bullish}% bullish vs ${d.bearish}% bearish.`,`kul mila kar indicators ${d.bullish}% bullish aur ${d.bearish}% bearish hain.`)}`,...keyLevelsItems(d),T('This score is not a prediction, and a high score can still lose. Only risk money you can afford to lose.','Ye score koi peshangoi nahi hai, zyada score par bhi nuqsan ho sakta hai. Sirf utna paisa risk karein jitna khone ki taqat ho.')])}
     <p>24h change: <b class="${m.change24h>=0?'pos':'neg'}">${m.change24h==null?'—':m.change24h.toFixed(2)+'%'}</b> ·
@@ -1119,8 +1140,9 @@ function renderAnalyzeResult(d){
     <p class="hint">${T('The ladders below estimate the chance that price reaches each level, based on recent volatility (ATR — the typical size of a price swing). Closer levels get a higher chance.','Neeche wali ladders andaza deti hain ke price har level tak pohanchne ka kitna chance hai, recent volatility (ATR — aam price swing ka size) ki bunyad par. Qareebi levels ka chance zyada hota hai.')}</p>
     <div class="grid"><div><h3>${T('Bullish ladder — chance of reaching','Bullish ladder — upar pohanchne ka chance')}</h3><table><tr><th>${T('Price','Price')}</th><th>${T('Chance','Chance')}</th><th>${T('Basis','Bunyad')}</th></tr>${ladder(d.ladderUp,'pos')}</table></div>
     <div><h3>${T('Bearish ladder — chance of reaching','Bearish ladder — neeche pohanchne ka chance')}</h3><table><tr><th>${T('Price','Price')}</th><th>${T('Chance','Chance')}</th><th>${T('Basis','Bunyad')}</th></tr>${ladder(d.ladderDown,'neg')}</table></div></div>
-    <h3>${T('Signals','Signals')} (${d.signals.length})</h3><table><tr><th>Signal</th><th>Lean</th><th>Detail</th></tr>
-    ${d.signals.map(s=>`<tr><td>${esc(s.name)}</td><td class="${s.vote>0.1?'pos':s.vote<-0.1?'neg':''}">${s.vote>0.1?'Bullish':s.vote<-0.1?'Bearish':'Neutral'}</td><td>${esc(s.detail)}</td></tr>`).join('')}</table>
+    <h3>${T('Signals','Signals')} (${d.signals.length})</h3><table><tr><th>Signal</th><th>Lean</th><th>${T('Hist. hit %','Purana hit %')}</th><th>Weight</th><th>Detail</th></tr>
+    ${d.signals.map(s=>{const st=DEFAULT_INDICATOR_STATS[s.name];return `<tr><td>${esc(s.name)}</td><td class="${s.vote>0.1?'pos':s.vote<-0.1?'neg':''}">${s.vote>0.1?'Bullish':s.vote<-0.1?'Bearish':'Neutral'}</td><td>${st?st.hitRatePct+'% (n='+st.samples+')':'—'}</td><td>${s.weight.toFixed(2)}</td><td>${esc(s.detail)}</td></tr>`;}).join('')}</table>
+    <p class="hint">${T('Historical hit % = how often this indicator\'s direction was right after 24h in the 11-month backtest (BTC/ETH/SOL/BNB/XRP/DOGE). Weight = how much it counts in the score now: weak indicators were down-weighted, not hidden.','Historical hit % = 11 mahine ke backtest mein is indicator ki direction 24h baad kitni dafa sahi hui. Weight = ab score mein is ka kitna hissa hai: kamzor indicators ka weight kam kar diya gaya hai, chhupaya nahi.')}</p>
     <p class="sub">${esc(d.disclaimer)}</p><div id="analyzer-extra"></div>`;
     afterAnalyze(d);
 }
@@ -1314,34 +1336,46 @@ window.deepAnalyze=sym=>{document.querySelector('[data-tab=deep]').click();$('#d
 // Dead Coin Revival / Top Gainers + browser notifications + PWA install
 function revivalTable(title,rows,full){
   if(!rows.length)return `<h3>${title} (0)</h3><p>None right now.</p>`;
-  return `<h3>${title} (${rows.length})</h3><table class="revival"><tr><th>Coin</th><th>Price</th><th>24h</th><th>Volume (USDT / coin)</th><th>Volume surge</th><th>Recent high</th>${full?'<th>Revival score</th><th>Reasons</th>':''}</tr>
+  return `<h3>${title} (${rows.length})</h3><table class="revival"><tr><th>Coin</th><th>Price</th><th>24h</th><th>Volume (USDT / coin)</th><th>Volume surge</th><th>Recent high</th><th>${T('Quality','Quality')}</th>${full?'<th>Revival score</th><th>Reasons</th>':''}</tr>
   ${rows.map(r=>`<tr><td><a href="#" onclick="analyze('${esc(r.symbol)}');return false">${esc(r.symbol)}</a> ${r.perp?'<span class="badge">PERP</span>':''} ${r.spot?'<span class="badge">SPOT</span>':''}<br><span class="sub">gainer #${r.gainRank??'—'}</span></td>
   <td>${fmt(r.price)}${firstSeenHtml(r)}</td><td class="${r.change24h>=0?'pos':'neg'}">${r.change24h==null?'—':'+'+r.change24h.toFixed(2)+'%'}</td>
   <td>${money(r.usdtVolume)}<br><span class="sub">${r.coinVolume==null?'—':Number(r.coinVolume).toLocaleString(undefined,{maximumFractionDigits:0})} ${r.symbol}</span></td>
   <td>${r.volumeMultiple==null?'—':'<b>'+r.volumeMultiple+'×</b> prior avg'}${full&&r.priorAvgDailyVolume!=null?`<br><span class="sub">was ~${money(r.priorAvgDailyVolume)}/day</span>`:''}</td>
   <td>${r.isNewRecentHigh?'<span class="pos"><b>New recent high</b></span>':r.distanceToRecentHighPct==null?'—':Math.abs(r.distanceToRecentHighPct).toFixed(1)+'% below recent high'}</td>
+  <td>${qualityHtml(r)}</td>
   ${full?`<td><span class="score ${r.revivalScore>=60?'hot':''}">${r.revivalScore}/100</span></td><td>${(r.reasons||[]).map(esc).join('<br>')}</td>`:''}</tr>`).join('')}</table>`;
 }
 function earlyTable(rows){
   if(!rows||!rows.length)return `<h3>Early activity — dead coins waking up (0)</h3><p>None right now. Quiet coins are checked automatically every 10 minutes while this page/app is open.</p>`;
   return `<h3>Early activity — dead coins waking up (${rows.length})</h3>
   <p class="sub">First 15m volume/activity in dead or quiet coins, before the top gainers page. Whale-size = one 15m candle with whale-size notional vs the coin's quiet average (volume proxy only, not verified whale-wallet tracking).</p>
-  <table class="revival"><tr><th>Coin</th><th>Stage</th><th>Price</th><th>Move so far</th><th>15m volume spike</th><th>Volume (USDT / coin)</th><th>Early score</th><th>Reasons</th></tr>
+  <table class="revival"><tr><th>Coin</th><th>Stage</th><th>Price</th><th>Move so far</th><th>15m volume spike</th><th>Volume (USDT / coin)</th><th>Early score</th><th>${T('Quality','Quality')}</th><th>Reasons</th></tr>
   ${rows.map(r=>`<tr><td><a href="#" onclick="analyze('${esc(r.symbol)}');return false">${esc(r.symbol)}</a> ${r.perp?'<span class="badge">PERP</span>':''} ${r.spot?'<span class="badge">SPOT</span>':''}${r.whaleSize?'<br><span class="badge">WHALE-SIZE VOLUME</span>':''}</td>
   <td><b>${esc(r.stage)}</b></td><td>${fmt(r.price)}${firstSeenHtml(r)}</td>
   <td class="${r.change24h>=0?'pos':'neg'}">${r.change24h==null?'—':(r.change24h>=0?'+':'')+r.change24h.toFixed(2)+'%'} 24h<br><span class="sub">${r.move1hPct>=0?'+':''}${r.move1hPct}% last hour</span></td>
   <td><b>${r.spikeMultiple}×</b> quiet 15m avg<br><span class="sub">peak candle ${money(r.peakCandleUsdt)} · was ~${money(r.quietBaseline15mUsdt)}/15m (~${money(r.priorDailyEstUsdt)}/day)</span></td>
   <td>${money(r.usdtVolume)}<br><span class="sub">${r.coinVolume==null?'—':Number(r.coinVolume).toLocaleString(undefined,{maximumFractionDigits:0})} ${r.symbol}</span></td>
   <td><span class="score ${r.earlyScore>=55?'hot':''}">${r.earlyScore}/100</span></td>
+  <td>${qualityHtml(r)}</td>
   <td>${(r.reasons||[]).map(esc).join('<br>')}</td></tr>`).join('')}</table>`;
 }
 function renderRevival(d){
   tagFirstSeen(d);
+  const showLate=(()=>{try{return localStorage.getItem('showLate')==='1';}catch(e){return false;}})();
+  const quality=r=>{r.quality=revivalQuality(r);return r;};
+  const isLate=r=>r.quality&&r.quality.late;
+  const early=(d.early||[]).map(quality).filter(r=>showLate||!isLate(r))
+    .sort((a,b)=>b.quality.score-a.quality.score);
+  const revival=(d.revival||[]).map(quality).filter(r=>showLate||!isLate(r))
+    .sort((a,b)=>b.quality.score-a.quality.score);
+  const gainers=(d.topGainers||[]).map(quality).filter(r=>showLate||!isLate(r));
+  const hiddenLate=((d.early||[]).length-early.length)+((d.revival||[]).length-revival.length)+((d.topGainers||[]).length-gainers.length);
   $('#revival').innerHTML=`<p class="sub">${esc(d.rules)} Early-scanned ${d.earlyScanned??'—'} quiet coins and ${d.scanned} revival candidates from ${d.listed} listed. ${esc(d.note||'')}</p>
   <p class="hint"><b>EARLY</b> = coin first appeared in this list before a +10% 24h move (caught before the pump). <b>LATE</b> = it had already risen over +10% when first seen here (like Binance top gainers). First-seen time and move since first appearance are saved in your browser.</p>`+
-    earlyTable(d.early)+
-    revivalTable('Dead coin revival — quiet coins suddenly getting volume + hype',d.revival,true)+
-    revivalTable('Top gainers (24h)',d.topGainers,false);
+    (showLate?'':`<p class="hint">${T(`<b>${hiddenLate} LATE picks hidden</b> (already up >10% in 24h when first seen). In the 4-day live test late picks averaged -7.49% and only 2/65 pumped, while early picks averaged +2.74%. Tick "Show LATE picks" above to see them anyway.`,`<b>${hiddenLate} LATE picks chhupai gayi hain</b> (pehle hi 24h mein +10% se zyada barhi hui). 4 din ke test mein late picks ka average -7.49% tha aur sirf 2/65 pump huin, early picks ka average +2.74% tha. Dekhna hai to upar "Show LATE picks" tick karein.`)}</p>`)+
+    earlyTable(early)+
+    revivalTable('Dead coin revival — quiet coins suddenly getting volume + hype',revival,true)+
+    revivalTable('Top gainers (24h)',gainers,false);
 }
 let revivalBusy=false;
 async function loadRevival(notify){
@@ -1847,6 +1881,514 @@ function fundingExtreme(funding, thresholdPct) {
   return Math.abs(funding) * 100 >= (thresholdPct || 0.1);
 }
 
+// ---- Accuracy layer (same code as lib/accuracy.js) ----
+const _clampA = (x, a, b) => Math.max(a, Math.min(b, x));
+const _avgA = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
+function _emaLast(values, p) {
+  if (!values.length) return null;
+  const k = 2 / (p + 1); let e = values[0];
+  for (const x of values) e = x * k + e * (1 - k);
+  return e;
+}
+
+/* Defaults below are replaced by scripts/train-backtest.js output:
+   a real walk-forward backtest over ~11 months of 4h candles for
+   BTC/ETH/SOL/BNB/XRP/DOGE (Gate.io public data), replaying this tool's
+   own indicator score with no lookahead. They are a starting calibration,
+   not a promise: the Backtest tab re-runs it live in the browser. */
+// __MODEL_DEFAULTS_START__
+const DEFAULT_CALIBRATION = {"buckets":[{"label":"70%+ bullish","min":70,"max":101,"count":95,"decided":78,"rosePct":46.2},{"label":"60–69% bullish","min":60,"max":70,"count":359,"decided":286,"rosePct":40.6},{"label":"55–59% bullish","min":55,"max":60,"count":173,"decided":153,"rosePct":39.2},{"label":"50–54% bullish","min":50,"max":55,"count":193,"decided":154,"rosePct":41.6},{"label":"45–49% bullish","min":45,"max":50,"count":183,"decided":141,"rosePct":53.9},{"label":"40–44% bullish","min":40,"max":45,"count":160,"decided":127,"rosePct":50.4},{"label":"30–39% bullish","min":30,"max":40,"count":543,"decided":439,"rosePct":56},{"label":"Under 30% bullish","min":0,"max":30,"count":88,"decided":76,"rosePct":51.3}],"samples":1794,"coins":["BTC","ETH","SOL","BNB","XRP","DOGE"],"days":333,"horizon":"24h (6 x 4h candles)","generatedAt":"2026-12-13T08:47:44.660Z"};
+const DEFAULT_INDICATOR_WEIGHTS = {"Candlestick pattern":1.12,"Stochastic":1.13,"Support/resistance proximity":1.03,"RSI divergence":1,"Volume trend":0.98,"RSI":0.94,"OBV money flow":0.87,"VWAP position":0.87,"EMA trend":0.87,"Bollinger Bands":0.86,"MACD":0.84,"Momentum":0.83,"ADX trend strength":0.82,"Ichimoku":0.79};
+const DEFAULT_INDICATOR_STATS = {"Candlestick pattern":{"hitRatePct":54.4,"samples":351},"Stochastic":{"hitRatePct":54.1,"samples":1454},"Support/resistance proximity":{"hitRatePct":50.8,"samples":959},"RSI divergence":{"hitRatePct":50.2,"samples":235},"Volume trend":{"hitRatePct":49.5,"samples":1179},"RSI":{"hitRatePct":48.1,"samples":1150},"OBV money flow":{"hitRatePct":46,"samples":1454},"VWAP position":{"hitRatePct":45.9,"samples":1454},"EMA trend":{"hitRatePct":45.8,"samples":1454},"Bollinger Bands":{"hitRatePct":45.6,"samples":1188},"MACD":{"hitRatePct":45,"samples":1454},"Momentum":{"hitRatePct":44.8,"samples":1017},"ADX trend strength":{"hitRatePct":44.4,"samples":1386},"Ichimoku":{"hitRatePct":43.5,"samples":1454}};
+const DEFAULT_ML = {"features":["ADX trend strength","Bollinger Bands","Candlestick pattern","EMA trend","Ichimoku","MACD","Momentum","OBV money flow","RSI","RSI divergence","Stochastic","Support/resistance proximity","VWAP position","Volume trend"],"weights":[-0.1131,0.1729,0.0292,0.0485,-0.3366,-0.0841,0.0888,-0.1068,0.0192,0.0055,0.0939,0.0313,-0.0576,-0.0722],"bias":0.0313,"trainSamples":1017,"testSamples":437,"testHitRatePct":53.8,"testStrongSamples":81,"testStrongHitRatePct":50.6,"baselineHitRatePct":42.1,"generatedAt":"2026-12-13T08:47:44.660Z","coins":["BTC","ETH","SOL","BNB","XRP","DOGE"],"days":333};
+// __MODEL_DEFAULTS_END__
+
+// ---- 3. Daily trend + BTC regime ----
+function trendFromDaily(daily) {
+  if (!daily || daily.length < 60) return null;
+  const closes = daily.map(c => c.c);
+  const price = closes[closes.length - 1];
+  const ema50 = _emaLast(closes, 50);
+  const ema200 = closes.length >= 120 ? _emaLast(closes, 200) : null;
+  const ema50Prev = _emaLast(closes.slice(0, -10), 50);
+  const slopePct = ema50Prev ? (ema50 / ema50Prev - 1) * 100 : 0;
+  let score = 0; // -2..+2
+  score += price > ema50 ? 1 : -1;
+  if (ema200 != null) score += ema50 > ema200 ? 1 : -1;
+  else score += slopePct > 0 ? 0.5 : -0.5;
+  const label = score >= 1.5 ? 'Uptrend' : score <= -1.5 ? 'Downtrend' : 'Sideways / mixed';
+  return { price, ema50, ema200, slopePct: +slopePct.toFixed(2), score, label,
+    direction: score >= 1 ? 1 : score <= -1 ? -1 : 0 };
+}
+function regimeFromBtc(btcDaily) {
+  const t = trendFromDaily(btcDaily);
+  if (!t) return null;
+  const closes = btcDaily.map(c => c.c);
+  const change7dPct = closes.length > 7
+    ? +((closes[closes.length - 1] / closes[closes.length - 8] - 1) * 100).toFixed(2) : null;
+  return { ...t, change7dPct,
+    label: t.direction > 0 ? 'BTC uptrend (risk-on)' : t.direction < 0 ? 'BTC downtrend (risk-off)' : 'BTC sideways' };
+}
+// Multi-timeframe alignment: timeframes = { '1h':{bullish}, '4h':..., '1d':... }
+function mtfAlignment(timeframes, mainBullish) {
+  const entries = Object.entries(timeframes || {}).filter(([, v]) => v && v.bullish != null);
+  if (!entries.length) return null;
+  const dir = mainBullish >= 50 ? 1 : -1;
+  const aligned = entries.filter(([, v]) => (v.bullish >= 50 ? 1 : -1) === dir).length;
+  return { total: entries.length, aligned,
+    score: Math.round(aligned / entries.length * 100),
+    detail: entries.map(([t, v]) => `${t} ${v.bullish}%`).join(' · ') };
+}
+
+// ---- 4. Derivatives confirmation / contradiction ----
+// Returns adjustment points to bullish % (negative = bearish pressure)
+// plus human warnings. Extreme funding / crowded L/S against the signal
+// direction is a contradiction; OI rising with price confirms, OI rising
+// against price warns of a squeeze build-up.
+function derivativesAdjustment(input) {
+  const { funding, oiChange24hPct, longShortRatio, bullish } = input || {};
+  let points = 0; const warnings = [], confirmations = [];
+  const dir = bullish >= 50 ? 1 : -1;
+  if (funding != null && isFinite(funding)) {
+    const fPct = funding * 100;
+    if (fPct >= 0.1) { points -= 6; warnings.push(`Funding extreme (+${fPct.toFixed(3)}%): longs very crowded — long squeeze risk`); }
+    else if (fPct >= 0.05) { points -= 3; warnings.push(`Funding high (+${fPct.toFixed(3)}%): longs crowded`); }
+    else if (fPct <= -0.05) { points += 4; confirmations.push(`Funding negative (${fPct.toFixed(3)}%): shorts crowded — short squeeze fuel`); }
+    else if (fPct <= -0.02) { points += 2; }
+  }
+  if (longShortRatio != null && isFinite(longShortRatio)) {
+    if (longShortRatio >= 2.5) { points -= 4; warnings.push(`Long/short ratio ${longShortRatio}: far more long accounts — crowded long side`); }
+    else if (longShortRatio >= 1.8) { points -= 2; warnings.push(`Long/short ratio ${longShortRatio}: longs crowded`); }
+    else if (longShortRatio <= 0.6) { points += 3; confirmations.push(`Long/short ratio ${longShortRatio}: shorts crowded — squeeze fuel if price rises`); }
+  }
+  if (oiChange24hPct != null && isFinite(oiChange24hPct)) {
+    if (Math.abs(oiChange24hPct) >= 15) {
+      warnings.push(`Open interest moved ${oiChange24hPct >= 0 ? '+' : ''}${oiChange24hPct}% in 24h — heavy new leverage, moves can cascade`);
+      points += dir > 0 ? -2 : 2; // leverage build-up against the crowd direction is fragile
+    } else if (oiChange24hPct >= 5 && dir > 0) confirmations.push(`Open interest +${oiChange24hPct}% with bullish signal — new money confirming`);
+    else if (oiChange24hPct >= 5 && dir < 0) confirmations.push(`Open interest +${oiChange24hPct}% with bearish signal — shorts pressing`);
+  }
+  return { points: Math.round(_clampA(points, -12, 12)), warnings, confirmations };
+}
+
+// ---- 2. NO-TRADE filter + signal grade ----
+// Weak/conflicting evidence => NO TRADE instead of a forced direction.
+// Trend/regime opposition downgrades; strong opposition blocks.
+function signalVerdict(input) {
+  const { bullish, signals, trend, regime, mtf, derivativesPoints } = input || {};
+  const reasons = [];
+  let adjusted = bullish + (derivativesPoints || 0);
+  const dir = adjusted >= 50 ? 1 : -1;
+  // Indicator agreement
+  let agreePct = null;
+  if (signals && signals.length) {
+    const decided = signals.filter(s => Math.abs(s.vote) > 0.1);
+    if (decided.length) {
+      const agree = decided.filter(s => (s.vote > 0 ? 1 : -1) === dir).length;
+      agreePct = Math.round(agree / decided.length * 100);
+    }
+  }
+  let blocked = false;
+  if (trend && trend.direction !== 0) {
+    if (trend.direction === dir) { adjusted += dir * 3; reasons.push(`Daily trend agrees (${trend.label})`); }
+    else {
+      adjusted -= dir * 6;
+      reasons.push(`Against the daily trend (${trend.label}) — downgraded`);
+      if (Math.abs(trend.score) >= 2 && Math.abs(adjusted - 50) < 12) blocked = true;
+    }
+  }
+  if (regime && regime.direction !== 0) {
+    if (regime.direction === dir) { adjusted += dir * 2; reasons.push(`${regime.label} agrees`); }
+    else { adjusted -= dir * 4; reasons.push(`Against BTC regime (${regime.label}) — altcoin signals fail more often here`); }
+  }
+  if (mtf) {
+    if (mtf.score >= 75) { adjusted += dir * 2; reasons.push(`Timeframes aligned (${mtf.aligned}/${mtf.total}: ${mtf.detail})`); }
+    else if (mtf.score <= 40) { adjusted -= dir * 3; reasons.push(`Timeframes disagree (${mtf.aligned}/${mtf.total} aligned: ${mtf.detail})`); }
+  }
+  if (derivativesPoints) reasons.push(`Derivatives adjustment ${derivativesPoints > 0 ? '+' : ''}${derivativesPoints} pts (funding / OI / long-short)`);
+  adjusted = Math.round(_clampA(adjusted, 5, 95));
+  const strength = Math.abs(adjusted - 50);
+  const grade = strength >= 18 ? 'Strong' : strength >= 10 ? 'Moderate' : 'Weak';
+  let action;
+  if (blocked) { action = 'NO TRADE'; reasons.push('Blocked: signal fights a strong daily trend without enough strength'); }
+  else if (strength < 8) { action = 'NO TRADE'; reasons.push('Evidence too close to 50/50 — no edge, wait for a clearer setup'); }
+  else if (agreePct != null && agreePct < 55 && strength < 14) {
+    action = 'NO TRADE'; reasons.push(`Indicators disagree (only ${agreePct}% agree) — conflicting signal`);
+  } else action = adjusted >= 50 ? 'LONG LEAN' : 'SHORT LEAN';
+  if (action !== 'NO TRADE' && grade === 'Weak') reasons.push('Weak grade — small size only, or wait for confirmation');
+  return { action, grade, adjustedBullish: adjusted, rawBullish: bullish,
+    agreePct, reasons, direction: action === 'NO TRADE' ? 0 : (adjusted >= 50 ? 1 : -1) };
+}
+
+// ---- 1+6+7. Walk-forward backtest of the indicator score ----
+// Replays analyzeFn over history: at each step only candles up to that
+// point are visible (no lookahead), then the move over the next
+// `horizon` candles is scored. Flat moves (|move| <= flatPct) excluded
+// from hit rates. Returns buckets, strength bands, long/short split,
+// per-indicator hit rates and ML samples (signal votes -> rose?).
+function backtestCandles(candles, analyzeFn, opts) {
+  const o = Object.assign({ window: 200, horizon: 6, step: 6, flatPct: 0.5 }, opts || {});
+  const samples = [];
+  if (!candles || candles.length < o.window + o.horizon + 1) return null;
+  for (let i = o.window; i + o.horizon < candles.length; i += o.step) {
+    const slice = candles.slice(i - o.window, i);
+    let r; try { r = analyzeFn(slice, {}); } catch (e) { continue; }
+    if (!r || r.bullish == null) continue;
+    const entry = candles[i - 1].c, exit = candles[i + o.horizon - 1].c;
+    if (!(entry > 0) || !(exit > 0)) continue;
+    const movePct = (exit / entry - 1) * 100;
+    samples.push({ t: candles[i - 1].t || null, bullish: r.bullish,
+      movePct: +movePct.toFixed(3),
+      votes: Object.fromEntries((r.signals || []).map(s => [s.name, +s.vote.toFixed(3)])) });
+  }
+  return summarizeBacktest(samples, o);
+}
+function _hitStats(rows, flatPct) {
+  let hits = 0, misses = 0, flats = 0, moveSum = 0;
+  for (const s of rows) {
+    if (Math.abs(s.movePct) <= flatPct) { flats++; continue; }
+    const hit = (s.bullish >= 50) === (s.movePct > 0);
+    if (hit) hits++; else misses++;
+    moveSum += (s.bullish >= 50 ? 1 : -1) * s.movePct; // signed move in call direction
+  }
+  const decided = hits + misses;
+  return { count: rows.length, hits, misses, flats,
+    hitRatePct: decided ? +(hits / decided * 100).toFixed(1) : null,
+    avgSignedMovePct: decided ? +(moveSum / decided).toFixed(2) : null };
+}
+function summarizeBacktest(samples, opts) {
+  const flatPct = (opts && opts.flatPct) || 0.5;
+  const bucketDefs = [
+    { label: '70%+ bullish', min: 70, max: 101 }, { label: '60–69% bullish', min: 60, max: 70 },
+    { label: '55–59% bullish', min: 55, max: 60 }, { label: '50–54% bullish', min: 50, max: 55 },
+    { label: '45–49% bullish', min: 45, max: 50 }, { label: '40–44% bullish', min: 40, max: 45 },
+    { label: '30–39% bullish', min: 30, max: 40 }, { label: 'Under 30% bullish', min: 0, max: 30 },
+  ];
+  const buckets = bucketDefs.map(b => {
+    const rows = samples.filter(s => s.bullish >= b.min && s.bullish < b.max);
+    const decided = rows.filter(s => Math.abs(s.movePct) > flatPct);
+    const rose = decided.filter(s => s.movePct > 0).length;
+    return { ...b, count: rows.length, decided: decided.length,
+      rosePct: decided.length ? +(rose / decided.length * 100).toFixed(1) : null };
+  });
+  const byStrength = [
+    { label: 'Strong (|score-50| ≥ 18)', rows: samples.filter(s => Math.abs(s.bullish - 50) >= 18) },
+    { label: 'Moderate (10–17)', rows: samples.filter(s => Math.abs(s.bullish - 50) >= 10 && Math.abs(s.bullish - 50) < 18) },
+    { label: 'Weak (<10, NO-TRADE zone)', rows: samples.filter(s => Math.abs(s.bullish - 50) < 10) },
+  ].map(x => ({ label: x.label, ..._hitStats(x.rows, flatPct) }));
+  const longRows = samples.filter(s => s.bullish >= 58);
+  const shortRows = samples.filter(s => s.bullish <= 42);
+  // Per-indicator: when the indicator voted, how often was its direction right?
+  const names = [...new Set(samples.flatMap(s => Object.keys(s.votes || {})))];
+  const perIndicator = names.map(name => {
+    let hits = 0, misses = 0;
+    for (const s of samples) {
+      const v = s.votes ? s.votes[name] : null;
+      if (v == null || Math.abs(v) <= 0.1 || Math.abs(s.movePct) <= flatPct) continue;
+      if ((v > 0) === (s.movePct > 0)) hits++; else misses++;
+    }
+    const decided = hits + misses;
+    return { name, samples: decided, hits, misses,
+      hitRatePct: decided ? +(hits / decided * 100).toFixed(1) : null };
+  }).sort((a, b) => (b.hitRatePct || 0) - (a.hitRatePct || 0));
+  return { samples: samples.length, overall: _hitStats(samples, flatPct),
+    selective: _hitStats(samples.filter(s => Math.abs(s.bullish - 50) >= 10), flatPct),
+    buckets, byStrength,
+    long: _hitStats(longRows, flatPct), short: _hitStats(shortRows, flatPct),
+    perIndicator, rawSamples: samples };
+}
+// Indicator weight multipliers from historical hit rates: useless
+// indicators (<48% over a real sample) are cut hard, good ones boosted.
+// Shrunk toward 1 for small samples so noise does not dominate.
+function indicatorWeights(perIndicator) {
+  const out = {};
+  for (const p of perIndicator || []) {
+    if (p.hitRatePct == null || p.samples < 50) { out[p.name] = 1; continue; }
+    const shrink = Math.min(1, p.samples / 400);
+    const edge = (p.hitRatePct - 50) / 50; // -1..+1
+    out[p.name] = +_clampA(1 + edge * 1.6 * shrink, 0.3, 1.6).toFixed(2);
+  }
+  return out;
+}
+// Calibrated probability: what actually happened historically when the
+// raw score was in this bucket. Falls back to raw score with n=0.
+function calibratedProbability(bullish, calibration) {
+  const cal = calibration || DEFAULT_CALIBRATION;
+  if (!cal || !cal.buckets) return { calibrated: bullish, samples: 0, source: 'raw score (no backtest calibration yet)' };
+  const b = cal.buckets.find(x => bullish >= x.min && bullish < x.max);
+  if (!b || b.rosePct == null || !b.decided) return { calibrated: bullish, samples: 0, source: 'raw score (bucket too small in backtest)' };
+  return { calibrated: Math.round(b.rosePct), samples: b.decided,
+    source: `backtest: score ${b.label} rose ${b.rosePct}% of the time (n=${b.decided})` };
+}
+
+// ---- 9. Lightweight ML: logistic regression on indicator votes ----
+// Trained with plain gradient descent; chronological 70/30 split so the
+// test set is strictly in the future of the train set (walk-forward).
+// This is a real (small) trained model — and its honest test hit rate is
+// reported next to it, whatever it turns out to be.
+function trainLogistic(samples, opts) {
+  const o = Object.assign({ flatPct: 0.5, epochs: 300, lr: 0.5, l2: 0.01 }, opts || {});
+  const rows = (samples || []).filter(s => Math.abs(s.movePct) > o.flatPct && s.votes);
+  if (rows.length < 120) return null;
+  const features = [...new Set(rows.flatMap(s => Object.keys(s.votes)))].sort();
+  const X = rows.map(s => features.map(f => s.votes[f] || 0));
+  const y = rows.map(s => s.movePct > 0 ? 1 : 0);
+  const split = Math.floor(rows.length * 0.7);
+  const w = new Array(features.length).fill(0); let bias = 0;
+  const sigmoid = z => 1 / (1 + Math.exp(-_clampA(z, -30, 30)));
+  for (let epoch = 0; epoch < o.epochs; epoch++) {
+    const grad = new Array(features.length).fill(0); let gBias = 0;
+    for (let i = 0; i < split; i++) {
+      let z = bias; for (let j = 0; j < features.length; j++) z += w[j] * X[i][j];
+      const err = sigmoid(z) - y[i];
+      for (let j = 0; j < features.length; j++) grad[j] += err * X[i][j];
+      gBias += err;
+    }
+    for (let j = 0; j < features.length; j++) w[j] -= o.lr * (grad[j] / split + o.l2 * w[j]);
+    bias -= o.lr * (gBias / split);
+  }
+  const predict = x => { let z = bias; for (let j = 0; j < features.length; j++) z += w[j] * x[j]; return sigmoid(z); };
+  let hits = 0, total = 0, strongHits = 0, strongTotal = 0;
+  for (let i = split; i < rows.length; i++) {
+    const p = predict(X[i]);
+    total++; if ((p >= 0.5) === (y[i] === 1)) hits++;
+    if (Math.abs(p - 0.5) >= 0.1) { strongTotal++; if ((p >= 0.5) === (y[i] === 1)) strongHits++; }
+  }
+  // Baseline: always predict the majority class of the train set.
+  const trainUp = y.slice(0, split).filter(v => v === 1).length / split;
+  const baseHits = y.slice(split).filter(v => (trainUp >= 0.5) === (v === 1)).length;
+  return { features, weights: w.map(v => +v.toFixed(4)), bias: +bias.toFixed(4),
+    trainSamples: split, testSamples: total,
+    testHitRatePct: total ? +(hits / total * 100).toFixed(1) : null,
+    testStrongSamples: strongTotal,
+    testStrongHitRatePct: strongTotal ? +(strongHits / strongTotal * 100).toFixed(1) : null,
+    baselineHitRatePct: total ? +(baseHits / total * 100).toFixed(1) : null };
+}
+function mlPredict(model, votes) {
+  const m = model || DEFAULT_ML;
+  if (!m || !votes) return null;
+  let z = m.bias;
+  m.features.forEach((f, j) => { z += m.weights[j] * (votes[f] || 0); });
+  const p = 1 / (1 + Math.exp(-_clampA(z, -30, 30)));
+  return { bullishPct: Math.round(p * 100), probability: +p.toFixed(3) };
+}
+
+// ---- 5. Revival pick quality score ----
+function revivalQuality(row) {
+  if (!row) return null;
+  const warnings = [];
+  let score = 50;
+  const change = row.change24h != null ? row.change24h : null;
+  const late = (row.earlyLate === 'LATE') || (change != null && change > 10);
+  if (late) { score -= 25; warnings.push('LATE: already up >10% in 24h — late entries lost money in the 4-day test'); }
+  else if (change != null && change >= -2 && change <= 8) score += 12;
+  else if (change != null && change < -10) { score -= 10; warnings.push('Falling hard (-10%+ 24h): falling-knife risk'); }
+  const vol = row.usdtVolume || 0;
+  if (vol >= 10000000) score += 12;
+  else if (vol >= 1000000) score += 6;
+  else if (vol < 100000) { score -= 15; warnings.push('Thin liquidity (<$100k/day): exits can move price, manipulation easy'); }
+  const surge = row.spikeMultiple || row.volumeMultiple || null;
+  if (surge != null) {
+    if (surge >= 5) score += 12; else if (surge >= 2.5) score += 7;
+    else if (surge < 1.5) score -= 6;
+  }
+  if (row.acceleration != null && row.acceleration >= 1.8) score += 6;
+  if (row.tokenized) { score -= 40; warnings.push('Tokenized stock / non-crypto instrument'); }
+  if (row.funding != null && Math.abs(row.funding) * 100 >= 0.1) {
+    score -= 10; warnings.push('Extreme funding: crowded leverage, squeeze risk');
+  }
+  warnings.push('Holder concentration not in free data — check top wallets on a block explorer before trusting this pick');
+  score = Math.round(_clampA(score, 0, 100));
+  return { score, late, label: score >= 70 ? 'Good quality' : score >= 50 ? 'Average' : 'Poor quality', warnings };
+}
+
+// ---- 8. Risk panel: position size + R:R ----
+function positionSize(input) {
+  const { account, riskPct, entry, stop, target } = input || {};
+  if (!(account > 0) || !(riskPct > 0) || !(entry > 0) || !(stop > 0) || entry === stop) return null;
+  const riskUsdt = account * riskPct / 100;
+  const perUnitRisk = Math.abs(entry - stop);
+  const units = riskUsdt / perUnitRisk;
+  const notional = units * entry;
+  const stopDistPct = perUnitRisk / entry * 100;
+  let rr = null, rewardUsdt = null, targetDistPct = null;
+  if (target > 0) {
+    rr = +(Math.abs(target - entry) / perUnitRisk).toFixed(2);
+    rewardUsdt = +(riskUsdt * rr).toFixed(2);
+    targetDistPct = +(Math.abs(target - entry) / entry * 100).toFixed(2);
+  }
+  return { riskUsdt: +riskUsdt.toFixed(2), units: +units.toPrecision(6),
+    notionalUsdt: +notional.toFixed(2), stopDistPct: +stopDistPct.toFixed(2),
+    rr, rewardUsdt, targetDistPct,
+    warning: rr != null && rr < 1.5
+      ? `R:R is ${rr} — below 1.5. At this reward/risk you must win more than ${Math.round(100 / (1 + rr))}% of trades just to break even (before fees).`
+      : null };
+}
+function suggestedStopTarget(input) {
+  const { price, atr, support, resistance, direction } = input || {};
+  if (!(price > 0) || !(atr > 0)) return null;
+  if (direction < 0) {
+    const stop = resistance && resistance > price ? resistance + 0.25 * atr : price + 1.5 * atr;
+    const target = support && support < price ? support : price - 3 * atr;
+    return { stop, target, basis: resistance && resistance > price ? 'stop above resistance + 0.25 ATR' : 'stop = entry + 1.5 ATR' };
+  }
+  const stop = support && support < price ? support - 0.25 * atr : price - 1.5 * atr;
+  const target = resistance && resistance > price ? resistance : price + 3 * atr;
+  return { stop, target, basis: support && support < price ? 'stop below support − 0.25 ATR' : 'stop = entry − 1.5 ATR' };
+}
+
+
+// ---- Accuracy UI: verdict, calibration, ML, risk panel, backtest tab ----
+function loadBacktestCalibration(){
+  const bt=safeParse('backtestCache',null);
+  if(bt&&bt.calibration&&Date.now()-bt.t<7*24*3600*1000)return bt.calibration;
+  return null; // calibratedProbability falls back to DEFAULT_CALIBRATION
+}
+function loadBacktestMl(){
+  const bt=safeParse('backtestCache',null);
+  if(bt&&bt.ml&&Date.now()-bt.t<7*24*3600*1000)return bt.ml;
+  return null;
+}
+function verdictHtml(d){
+  if(!d.verdict)return '';
+  const v=d.verdict,cal=d.calibration||{};
+  const cls=v.action==='LONG LEAN'?'pos':v.action==='SHORT LEAN'?'neg':'';
+  const actionTxt=v.action==='NO TRADE'?T('NO TRADE — WAIT','NO TRADE — INTEZAR KARO')
+    :v.action==='LONG LEAN'?T('LONG LEAN','LONG LEAN (upar ki taraf)')
+    :T('SHORT LEAN','SHORT LEAN (neeche ki taraf)');
+  const gradeTxt=v.grade==='Strong'?T('Strong','Mazboot'):v.grade==='Moderate'?T('Moderate','Darmiyana'):T('Weak','Kamzor');
+  const mlTxt=d.ml?`<br>${T('ML model (logistic regression trained on 11 months of indicator history, walk-forward tested)','ML model (11 mahine ki history par trained, walk-forward test shuda)')}: <b>${d.ml.bullishPct}% bullish</b>${DEFAULT_ML?` <span class="sub">(${T('its out-of-sample test hit rate was','is ka out-of-sample test hit rate tha')} ${DEFAULT_ML.testHitRatePct}%, n=${DEFAULT_ML.testSamples}; ${T('always-down baseline','hamesha-down baseline')} ${DEFAULT_ML.baselineHitRatePct}%)</span>`:''}`:'';
+  return `<div class="summary verdict-box">
+    <h3>${T('Decision filter — trade or wait?','Faisla filter — trade ya intezar?')}</h3>
+    <p class="verdict ${cls}">${actionTxt} · ${T('Signal grade','Signal grade')}: ${gradeTxt}</p>
+    <p>${T('Raw indicator score','Raw indicator score')}: <b>${d.bullish}% bullish</b> →
+    ${T('Calibrated probability (what actually happened historically at this score)','Calibrated probability (is score par asal mein pehle kya hua tha)')}: <b>${cal.calibrated}% ${T('chance of rising in 24h','24h mein upar jane ka chance')}</b>
+    <span class="sub">${esc(cal.source||'')}</span>${mlTxt}</p>
+    <p class="hint">${T('Why calibrated differs from raw: in the 11-month backtest the raw score ran contrarian at 24h — coins scoring 60-69% bullish actually rose only ~41% of the time, while 30-39% scores rose ~56%. The verdict therefore uses the calibrated number. That pattern may not repeat; it is history, not a promise.','Calibrated raw se alag kyun hai: 11 mahine ke backtest mein raw score 24h par ulta chala — 60-69% bullish score walay coins asal mein sirf ~41% dafa upar gaye, jabke 30-39% walay ~56% upar gaye. Is liye verdict calibrated number par hai. Ye pattern dobara ho, zaroori nahi; ye history hai, wada nahi.')}</p>
+    <ul>${v.reasons.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>
+    <p>${d.trend?`${T('Daily trend','Daily trend')}: <b>${esc(d.trend.label)}</b> (EMA50 ${fmt(d.trend.ema50)}${d.trend.ema200?`, EMA200 ${fmt(d.trend.ema200)}`:''}) · `:''}
+    ${d.regime?`${T('BTC regime','BTC regime')}: <b>${esc(d.regime.label)}</b>${d.regime.change7dPct!=null?` (7d ${d.regime.change7dPct>=0?'+':''}${d.regime.change7dPct}%)`:''} · `:''}
+    ${d.mtf?`${T('Timeframe alignment','Timeframe alignment')}: <b>${d.mtf.aligned}/${d.mtf.total}</b> (${esc(d.mtf.detail)})`:''}</p>
+    <p class="hint">${T('NO TRADE means the evidence is too weak or conflicting — most days that is the honest answer. Selective trading (only Moderate/Strong, trend-aligned) is how accuracy rises; it does not reach a guaranteed 60-70%.','NO TRADE ka matlab hai saboot kamzor ya uljha hua hai — zyada tar din yehi sach jawab hai. Sirf Moderate/Strong aur trend ke sath walay mauqe lene se accuracy barhti hai; 60-70% ki guarantee phir bhi nahi hoti.')}</p>
+  </div>`;
+}
+function qualityHtml(r){
+  const q=r.quality||revivalQuality(r);
+  if(!q)return '—';
+  const cls=q.score>=70?'pos':q.score<50?'neg':'';
+  return `<span class="score ${cls}">${q.score}/100</span><br><span class="sub">${esc(q.label)}</span>`
+    +(q.warnings.length?`<br><span class="sub">${q.warnings.map(esc).join('<br>')}</span>`:'');
+}
+function derivativesAdjustmentHtml(dv,meta,ctx){
+  if(!dv||!ctx||!ctx.verdict)return '';
+  const adj=ctx.derivativesAdj||derivativesAdjustment({funding:meta?meta.funding:null,
+    oiChange24hPct:dv.oiChange24hPct,longShortRatio:dv.longShortRatio,
+    bullish:ctx.calibration?ctx.calibration.calibrated:ctx.bullish});
+  if(!adj.points&&!adj.warnings.length&&!adj.confirmations.length)return `<h4>${T('Derivatives confirmation check','Derivatives confirmation check')}</h4><p class="hint">${T('No contradiction: funding / open interest / long-short positioning are not extreme against this signal (0 pts adjustment, already included in the verdict).','Koi contradiction nahi: funding / open interest / long-short positioning is signal ke khilaf extreme nahi hai (0 pts adjustment, verdict mein shamil hai).')}</p>`;
+  return `<h4>${T('Derivatives confirmation check','Derivatives confirmation check')}</h4>
+  <p>${T('Adjustment to bullish probability','Bullish probability mein adjustment')}: <b class="${adj.points>0?'pos':adj.points<0?'neg':''}">${adj.points>0?'+':''}${adj.points} pts</b>
+  <span class="sub">${T('(funding / open interest / long-short crowd — extreme positioning against your direction is a warning, not confirmation)','(funding / open interest / long-short bheed — aap ki direction ke khilaf extreme positioning warning hai, confirmation nahi)')}</span></p>
+  ${adj.warnings.length?`<ul>${adj.warnings.map(w=>`<li class="neg">${esc(w)}</li>`).join('')}</ul>`:''}
+  ${adj.confirmations.length?`<ul>${adj.confirmations.map(w=>`<li class="pos">${esc(w)}</li>`).join('')}</ul>`:''}`;
+}
+function riskPanelHtml(symbol,price,ctx){
+  const dir=ctx&&ctx.verdict?ctx.verdict.direction:1;
+  const sug=ctx?suggestedStopTarget({price,atr:ctx.atr,
+    support:ctx.nearestSupport?ctx.nearestSupport.price:null,
+    resistance:ctx.nearestResistance?ctx.nearestResistance.price:null,
+    direction:dir||1}):null;
+  const stop=sug?sug.stop:price*0.97,target=sug?sug.target:price*1.06;
+  return `<h3>${T('Risk panel — position size & R:R','Risk panel — position size aur R:R')}</h3>
+  <p class="hint">${T('Accuracy alone does not make money — position size and reward:risk do. Suggested stop/target from ATR and nearest support/resistance','Sirf accuracy se paisa nahi banta — position size aur reward:risk se banta hai. Suggested stop/target ATR aur qareebi support/resistance se hai')}${sug?` (${esc(sug.basis)})`:''}. ${T('Edit any number; size updates live.','Koi bhi number badlein; size khud update hoga.')}</p>
+  <form class="calc-form" onsubmit="return false">
+    <label>${T('Account ($)','Account ($)')} <input id="rk-account" type="number" step="any" min="0" value="1000" oninput="calcRisk()"></label>
+    <label>${T('Risk per trade (%)','Har trade ka risk (%)')} <input id="rk-risk" type="number" step="any" min="0" value="1" oninput="calcRisk()"></label>
+    <label>${T('Entry price','Entry price')} <input id="rk-entry" type="number" step="any" min="0" value="${price||''}" oninput="calcRisk()"></label>
+    <label>Stop loss <input id="rk-stop" type="number" step="any" min="0" value="${stop?+stop.toPrecision(6):''}" oninput="calcRisk()"></label>
+    <label>Target <input id="rk-target" type="number" step="any" min="0" value="${target?+target.toPrecision(6):''}" oninput="calcRisk()"></label>
+  </form>
+  <div id="rk-result"></div>`;
+}
+window.calcRisk=function(){
+  const el=document.getElementById('rk-result');if(!el)return;
+  const val=id=>parseFloat((document.getElementById(id)||{}).value);
+  const r=positionSize({account:val('rk-account'),riskPct:val('rk-risk'),
+    entry:val('rk-entry'),stop:val('rk-stop'),target:val('rk-target')});
+  if(!r){el.innerHTML=`<p class="hint">${T('Enter account, risk %, entry and a stop different from entry.','Account, risk %, entry aur entry se alag stop likhein.')}</p>`;return;}
+  el.innerHTML=`<p>${T('Risk amount','Risk amount')}: <b>${money2(r.riskUsdt)}</b> ·
+  ${T('Position size','Position size')}: <b>${r.units} coins</b> (${money2(r.notionalUsdt)} ${T('notional','notional')}) ·
+  ${T('Stop distance','Stop distance')}: <b>${r.stopDistPct}%</b>
+  ${r.rr!=null?`· R:R <b class="${r.rr>=1.5?'pos':'neg'}">${r.rr}</b> · ${T('Reward if target hits','Target lage to munafa')}: <b>${money2(r.rewardUsdt)}</b> (${r.targetDistPct}%)`:''}</p>
+  ${r.warning?`<p class="risk-note"><b>${esc(r.warning)}</b></p>`:''}`;
+};
+// Revival LATE toggle
+const lateToggle=document.getElementById('show-late');
+if(lateToggle){
+  try{lateToggle.checked=localStorage.getItem('showLate')==='1';}catch(e){}
+  lateToggle.onchange=()=>{try{localStorage.setItem('showLate',lateToggle.checked?'1':'0');}catch(e){}
+    loadRevival(false);};
+}
+// ---- Backtest tab ----
+const BACKTEST_COINS=['BTC','ETH','SOL','BNB','XRP','DOGE'];
+async function runBacktest(){
+  const all=[];
+  for(const coin of BACKTEST_COINS){
+    const d=await candles(coin,'4h',2000);
+    const bt=backtestCandles(d.candles,(c,o)=>analyzeCandles(c,{...o,weights:DEFAULT_INDICATOR_WEIGHTS}),
+      {window:200,horizon:6,step:6,flatPct:0.5});
+    if(bt)all.push(...bt.rawSamples);
+  }
+  all.sort((a,b)=>(a.t||0)-(b.t||0));
+  const summary=summarizeBacktest(all,{flatPct:0.5});
+  const ml=trainLogistic(all,{flatPct:0.5});
+  const calibration={buckets:summary.buckets.map(b=>({label:b.label,min:b.min,max:b.max,
+    count:b.count,decided:b.decided,rosePct:b.rosePct})),
+    samples:summary.samples,coins:BACKTEST_COINS,days:333,
+    horizon:'24h (6 x 4h candles)',generatedAt:new Date().toISOString()};
+  const cache={t:Date.now(),summary:{...summary,rawSamples:undefined},ml,calibration};
+  try{localStorage.setItem('backtestCache',JSON.stringify(cache));}catch(e){}
+  return cache;
+}
+function backtestHtml(bt){
+  const s=bt.summary,ml=bt.ml;
+  const stat=(label,x)=>`<tr><td>${label}</td><td>${x.count}</td><td>${x.hitRatePct==null?'—':x.hitRatePct+'%'}</td><td>${x.avgSignedMovePct==null?'—':(x.avgSignedMovePct>=0?'+':'')+x.avgSignedMovePct+'%'}</td></tr>`;
+  return `<p class="hint">${T('Walk-forward replay: every 24h the tool scored BTC/ETH/SOL/BNB/XRP/DOGE using only past candles (no lookahead), then the next 24h move was checked. Flat moves (±0.5%) excluded from hit rates. Past performance does not guarantee future results; fees, slippage and funding are NOT included, and the coin list has survivorship bias.','Walk-forward replay: har 24h tool ne BTC/ETH/SOL/BNB/XRP/DOGE ko sirf purani candles se score kiya (koi lookahead nahi), phir agle 24h ka move check hua. Flat moves (±0.5%) hit rate se bahar hain. Purani performance mustaqbil ki guarantee nahi; fees, slippage aur funding shamil NAHI hain, aur coin list mein survivorship bias hai.')}</p>
+  <p>${T('Samples','Samples')}: <b>${s.samples}</b> · ${T('Overall hit rate','Kul hit rate')}: <b>${s.overall.hitRatePct}%</b> ·
+  ${T('Selective (only |score-50| ≥ 10)','Selective (sirf |score-50| ≥ 10)')}: <b>${s.selective.hitRatePct}%</b> (n=${s.selective.count})</p>
+  <h4>${T('Hit rate by signal strength','Signal strength ke hisab se hit rate')}</h4>
+  <table><tr><th>${T('Band','Band')}</th><th>n</th><th>${T('Hit %','Hit %')}</th><th>${T('Avg signed move','Avg signed move')}</th></tr>
+  ${s.byStrength.map(x=>stat(esc(x.label),x)).join('')}
+  ${stat(T('Long calls (score ≥ 58)','Long calls (score ≥ 58)'),s.long)}
+  ${stat(T('Short calls (score ≤ 42)','Short calls (score ≤ 42)'),s.short)}</table>
+  <h4>${T('Calibration — raw score vs what actually happened','Calibration — raw score vs asal mein kya hua')}</h4>
+  <table><tr><th>${T('Raw score','Raw score')}</th><th>n</th><th>${T('Actually rose in 24h','Asal mein 24h mein upar gaya')}</th></tr>
+  ${s.buckets.map(b=>`<tr><td>${esc(b.label)}</td><td>${b.decided}</td><td>${b.rosePct==null?'—':b.rosePct+'%'}</td></tr>`).join('')}</table>
+  <h4>${T('Per-indicator hit rate (24h) — weights in the score come from this','Har indicator ka hit rate (24h) — score ke weights yahin se ate hain')}</h4>
+  <table><tr><th>Indicator</th><th>n</th><th>${T('Hit %','Hit %')}</th><th>Weight</th></tr>
+  ${s.perIndicator.map(p=>`<tr><td>${esc(p.name)}</td><td>${p.samples}</td><td class="${p.hitRatePct>=52?'pos':p.hitRatePct<47?'neg':''}">${p.hitRatePct}%</td><td>${DEFAULT_INDICATOR_WEIGHTS[p.name]!=null?DEFAULT_INDICATOR_WEIGHTS[p.name]:1}</td></tr>`).join('')}</table>
+  ${ml?`<h4>${T('ML model — logistic regression, walk-forward','ML model — logistic regression, walk-forward')}</h4>
+  <p>${T('Trained on the first 70% of history, tested on the last 30% it never saw','Pehle 70% history par trained, aakhri 30% par test jo is ne kabhi nahi dekha')}:
+  ${T('test hit rate','test hit rate')} <b>${ml.testHitRatePct}%</b> (n=${ml.testSamples}),
+  ${T('strong ML signals only','sirf mazboot ML signals')} <b>${ml.testStrongHitRatePct==null?'—':ml.testStrongHitRatePct+'%'}</b> (n=${ml.testStrongSamples}),
+  ${T('always-majority baseline','hamesha-majority baseline')} ${ml.baselineHitRatePct}%.
+  ${T('That is the honest level: better than the raw score, nowhere near a guaranteed 60-70%.','Yehi asal level hai: raw score se behtar, lekin 60-70% ki guarantee se bohat door.')}</p>`:''}
+  <p class="sub">${T('Last run','Aakhri run')}: ${new Date(bt.t).toLocaleString()} · ${T('cached in your browser for 7 days; Analyzer calibration uses this when fresh','browser mein 7 din cache; Analyzer calibration taza ho to yehi istemal karti hai')}</p>`;
+}
+function renderBacktestTab(){
+  const el=document.getElementById('backtest');if(!el)return;
+  const bt=safeParse('backtestCache',null);
+  el.innerHTML=`<p><button type="button" id="backtest-run">${T('Run backtest now (BTC/ETH/SOL/BNB/XRP/DOGE, ~11 months of 4h candles)','Backtest chalao (BTC/ETH/SOL/BNB/XRP/DOGE, ~11 mahine ki 4h candles)')}</button></p>
+  <div id="backtest-result">${bt&&bt.summary?backtestHtml(bt)
+    :`<p class="hint">${T('No backtest run in this browser yet. The Analyzer already uses calibration/weights/ML from an offline run of the same backtest; run it here to refresh them with live data.','Is browser mein abhi backtest nahi chala. Analyzer pehle se isi backtest ke offline run ki calibration/weights/ML istemal kar raha hai; yahan chala kar live data se refresh karein.')}</p>`}</div>`;
+  const btn=document.getElementById('backtest-run');
+  if(btn)btn.onclick=async()=>{btn.disabled=true;
+    document.getElementById('backtest-result').textContent=T('Running backtest — fetching history and replaying the score…','Backtest chal raha hai — history la kar score replay ho raha hai…');
+    try{const fresh=await runBacktest();
+      document.getElementById('backtest-result').innerHTML=backtestHtml(fresh);
+    }catch(e){document.getElementById('backtest-result').textContent='Error: '+e.message;}
+    btn.disabled=false;};
+}
+
 // ---- Simple / Roman Urdu mode ----
 let LANG=(()=>{try{return localStorage.getItem('lang')||'en';}catch(e){return 'en';}})();
 const T=(en,ur)=>LANG==='ur'?ur:en;
@@ -1861,7 +2403,7 @@ if(langBtn)langBtn.onclick=()=>{LANG=LANG==='ur'?'en':'ur';try{localStorage.setI
   // (previously only the button label + hidden My Tools tab changed).
   if(lastAnalyzeData)renderAnalyzeResult(lastAnalyzeData);
   if(lastDeepData)renderDeep(lastDeepData);
-  renderMyTools();};
+  renderMyTools();renderBacktestTab();};
 const URDU_HINTS=`<div class="summary"><h3>Asan Urdu mein samjhein</h3><ul>
 <li><b>Bullish %</b> — indicators kitna upar ki taraf ishara kar rahe hain. Ye guarantee nahi, sirf andaza hai.</li>
 <li><b>RSI</b> — kharidari vs bikwali ka pressure. 70 se upar = overbought (price zyada khinch gaya), 30 se neeche = oversold.</li>
@@ -1963,18 +2505,20 @@ function spotFuturesHtml(meta){
   ${spotPct!=null?` · Spot share: <b>${spotPct}%</b>`:''}</p>
   <p class="hint">${verdict}</p>`;
 }
-async function extraPanels(symbol,price,meta,atrPct){
+async function extraPanels(symbol,price,meta,atrPct,ctx){
   const [dv,fund]=await Promise.all([derivativesData(symbol).catch(()=>null),
     fundamentals(symbol).catch(()=>null)]);
   return (LANG==='ur'?URDU_HINTS:'')+derivativesHtml(dv,price,meta?meta.funding:null)
+    +derivativesAdjustmentHtml(dv,meta,ctx)
     +spotFuturesHtml(meta)+riskUnlockHtml(fund,meta,atrPct)
+    +riskPanelHtml(symbol,price,ctx)
     +paperQuickHtml(symbol,price)+priceAlertQuickHtml(symbol,price);
 }
 async function afterAnalyze(d){
   recordCall(d.symbol,d.price,d.bullish,'Analyzer '+d.timeframe);
   const el=$('#analyzer-extra');if(!el)return;
   el.innerHTML='<p class="sub">Loading derivatives, risk score, unlocks…</p>';
-  try{el.innerHTML=await extraPanels(d.symbol,d.price,d.meta,d.price?d.atr/d.price*100:null);}
+  try{el.innerHTML=await extraPanels(d.symbol,d.price,d.meta,d.price?d.atr/d.price*100:null,d);if(window.calcRisk)calcRisk();}
   catch(e){el.innerHTML='<p class="sub">Extra panels unavailable: '+esc(e.message)+'</p>';}
 }
 async function afterDeep(d){
@@ -1982,7 +2526,7 @@ async function afterDeep(d){
   const el=$('#deep-extra');if(!el)return;
   el.innerHTML='<p class="sub">Loading derivatives, risk score, unlocks…</p>';
   try{el.innerHTML=await extraPanels(d.symbol,d.price,d.market?d.market.meta:null,
-    d.math&&d.math.volatility?d.math.volatility.atrPctOfPrice:null);}
+    d.math&&d.math.volatility?d.math.volatility.atrPctOfPrice:null,null);}
   catch(e){el.innerHTML='<p class="sub">Extra panels unavailable: '+esc(e.message)+'</p>';}
 }
 

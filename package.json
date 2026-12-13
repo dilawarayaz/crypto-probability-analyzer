@@ -9,7 +9,7 @@
   "name": "crypto-probability-analyzer",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test tests/improvements.test.js"
+    "test": "node --test tests/improvements.test.js tests/accuracy.test.js"
   },
   "version": "1.0.0"
 }

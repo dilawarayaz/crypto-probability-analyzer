@@ -20,7 +20,19 @@
 > 9. **Spot vs futures volume** shown separately, with a plain note on real buying vs leverage-driven moves.
 > 10. **Simple Roman Urdu mode** toggle with plain-language explanations; the astrology lean now lives in a clearly separated "Entertainment corner", never in the main verdict.
 >
-> Unit tests: `node --test tests/improvements.test.js` (pure logic in `lib/improvements.js`, inlined into `docs/app.js`).
+>
+> **Accuracy layer added 2026-12-13** (after a 4-day live test: BTC calls 1/3 correct; early revival picks 11/89 pumped avg +2.74%, late picks 2/65 avg -7.49%):
+> - **Backtest tab** — walk-forward replay of the indicator score over ~11 months of 4h candles (BTC/ETH/SOL/BNB/XRP/DOGE, 1,794 samples, 24h horizon, no lookahead). Honest result: raw score hit rate **43.6%** overall, **43.8%** selective — it ran *contrarian* at 24h (60-69% bullish scores rose only ~41% of the time; 30-39% scores rose ~56%). Past data, no fees/slippage, survivorship bias.
+> - **NO-TRADE filter + signal grade** (Weak/Moderate/Strong): weak or conflicting evidence says WAIT instead of forcing a direction; signals against the daily trend (EMA50/200) or BTC regime are downgraded/blocked; multi-timeframe alignment shown.
+> - **Calibrated probability**: the verdict uses what historically happened at the raw score (backtest buckets with sample sizes), not the raw score itself.
+> - **Indicator weighting**: per-indicator 24h hit rates from the backtest (best: Candlestick pattern 54.4%, Stochastic 54.1%; worst: Ichimoku 43.5%, ADX 44.4%, Momentum 44.8%). Weak trend indicators are down-weighted (0.79-0.87x), mean-reversion ones up-weighted — documented in the Backtest tab, nothing hidden.
+> - **ML model**: logistic regression on indicator votes, trained on the first 70% of history, walk-forward tested on the last 30%: **53.8%** out-of-sample hit rate (n=437) vs 42.1% always-majority baseline. Real but modest — **no 60-70% accuracy is claimed or guaranteed**.
+> - **Derivatives confirmation** in the verdict: extreme funding / crowded long-short / OI surges adjust the probability and warn.
+> - **Revival quality score** per pick; LATE picks hidden by default behind a toggle.
+> - **Risk panel**: position-size calculator (account, risk %, entry, stop, target) with ATR/support-resistance suggested stop/target and R:R warning below 1.5.
+> - Reproduce: `node scripts/train-backtest.js` (writes `backtest-report.json` + model defaults in `lib/accuracy.js`). Tests: `npm test` (41 tests).
+>
+> Unit tests: `npm test` (pure logic in `lib/improvements.js` + `lib/accuracy.js`, inlined into `docs/app.js`).
 >
 > Everything below is the original README, unchanged.
 
